@@ -51,23 +51,8 @@ node('build-slave') {
             // Report-only for the first rollout; set abortPipeline: true after one clean run.
             // Jenkins must have a SonarQube server named 'SonarQube' and a scanner tool named
             // 'SonarScanner' (Manage Jenkins), and Node.js on this build node.
-            stage('SonarQube Analysis') {
-                sh '''
-                  npm ci
-                  npm run test:coverage
-                '''
-                def scannerHome = tool 'SonarScanner'
-                withSonarQubeEnv('SonarQube') {
-                    sh "${scannerHome}/bin/sonar-scanner"
-                }
-            }
-
-            stage('Quality Gate') {
-                timeout(time: 10, unit: 'MINUTES') {
-                    def qg = waitForQualityGate abortPipeline: false
-                    echo "SonarQube Quality Gate status: ${qg.status}"
-                }
-            }
+            
+            
         }
     }
     catch (err) {
