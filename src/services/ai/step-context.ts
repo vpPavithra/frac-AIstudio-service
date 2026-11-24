@@ -47,7 +47,7 @@ export function callModel<T>(
   prompt: string,
   input: unknown,
   schema: ZodType<T>,
-  extra: Pick<AskRequest, "searchMaxUses" | "onCitations"> = {},
+  extra: Pick<AskRequest, "searchMaxUses" | "onCitations" | "onStarted" | "onActivity"> = {},
 ): Promise<T> {
   return askModel({ provider: ctx.provider, task, tier, prompt: withTeamDirection(prompt, ctx.feedback, ctx.guidance), input, ...extra }, schema, ctx.recordUsage);
 }

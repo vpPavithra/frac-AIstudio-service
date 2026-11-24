@@ -90,6 +90,7 @@ export class MockTextProvider implements TextProvider {
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
+    request.onStarted?.();
     await pause();
     const input = (request.input ?? {}) as Record<string, unknown>;
     const json = this.answer(request.task, input);

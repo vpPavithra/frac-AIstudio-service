@@ -1,0 +1,15 @@
+{
+  "state": "State name, exactly as in the FRAC brief",
+  "updated": "YYYY-MM-DD",
+  "reviewedBy": "Name of the clinical reviewer who signed off",
+  "entries": [
+    {
+      "category": "State schemes",
+      "name": "Official scheme name",
+      "detail": "What it is and what this cadre does with it.",
+      "appliesTo": ["ASHA"],
+      "source": { "title": "Government order or guideline title", "issuer": "Issuing department", "year": "2025", "url": "" },
+      "verified": false
+    }
+  ]
+}

@@ -17,6 +17,24 @@ export type AiTask = "research" | "research-documents" | "roles" | "activities" 
  */
 export type ModelTier = "complex" | "default";
 
+/**
+ * Prompt caching (23 Nov 2026): a batched step puts this marker after the part of its prompt that every batch of the
+ * job shares (personas, brief, scope, METHOD). The Claude provider sends the text before it as a cached block, so
+ * batches after the first read it at the cache price instead of the full input price. Providers that do not cache
+ * remove it. Never shown to a model.
+ */
+export const CACHE_BREAK = "\n\n<<frac-studio:cache-break>>\n\n";
+
+/** The prompt split at CACHE_BREAK: the shared part to cache, and the rest. No marker: nothing to cache. */
+export function splitAtCacheBreak(prompt: string): { cached: string; rest: string } | null {
+  const at = prompt.indexOf(CACHE_BREAK);
+  if (at < 0) return null;
+  return { cached: prompt.slice(0, at), rest: prompt.slice(at + CACHE_BREAK.length).split(CACHE_BREAK).join("\n\n") };
+}
+
+/** The prompt with any cache marker removed, for providers and logs that do not cache. */
+export const withoutCacheBreak = (prompt: string): string => prompt.split(CACHE_BREAK).join("\n\n");
+
 /** One model call, as a step hands it to the provider. */
 export interface CompletionRequest {
   task: AiTask;
@@ -32,7 +50,24 @@ export interface CompletionRequest {
    * (the team uploaded a Sources sheet); a brief document lowers it (DOCUMENTS.searchesWithDocs).
    */
   searchMaxUses?: number;
+  /**
+   * Called once when the model's answer starts arriving. A cache entry can be read only after that, so a batched step
+   * starts its other batches then (batching.ts warmFirst) instead of all at once, when every one would miss.
+   */
+  onStarted?: () => void;
+  /**
+   * Live progress inside one call (23 Nov 2026), for research's long single call: each web search with its query,
+   * the pages it returned, and when the answer starts being written. Only changes the job's message; the call and
+   * its result are the same with or without it.
+   */
+  onActivity?: (activity: ModelActivity) => void;
 }
+
+/** What a call is doing right now (CompletionRequest.onActivity). */
+export type ModelActivity =
+  | { kind: "search"; query: string }
+  | { kind: "results"; count: number; sites: string[] }
+  | { kind: "writing" };
 
 /** A page the web search actually retrieved: what a source's "View source" link may point to. */
 export interface Citation {

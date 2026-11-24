@@ -5,6 +5,19 @@ full pre-deploy test checklist passes.
 
 ## Unreleased: FRAC Studio review decisions (11 Nov 2026)
 
+Added 23 Nov 2026:
+- **Live research progress.** Research is one long call (60–75 s). Its job message now follows the call: each web
+  search ("Searching: … (1 of 3)"), the pages it read ("Read 4 pages, e.g. nhm.gov.in, …"), and when it starts
+  writing. Same calls, cost, time and result; only the message changes. The portal needs no change.
+- **Prompt caching** for the activities and ladder batches. The part every batch shares (about 3,100 tokens) is sent
+  as a cached block; the first batch writes it and the rest, started once the first answer begins, read it at the
+  cache price ($0.10 instead of $2.00 per million tokens on Sonnet 5.5). The review checklist's shared part is under
+  the 512-token minimum, so it is not cached.
+- **State context packs** in `config/state-context/<state>.json`: verified state schemes, portals, disease priorities
+  and languages, written by the clinical team, used by research, the Creator steps, Fix all and the expert check.
+  Only entries marked `verified` with a source are used. No state pack ships yet, only `_template.json`. `STATE_CONTEXT_DIR`
+  moves the folder (e.g. a mounted ConfigMap).
+
 Added 19 Nov 2026:
 - **Feedback first.** The team's feedback and instructions now open every AI prompt ("TEAM FEEDBACK: FIRST PRIORITY"),
   overriding the step's counts, earlier output and what to keep (never facts, legal scope or the answer shape), with a

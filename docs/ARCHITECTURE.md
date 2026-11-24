@@ -31,6 +31,7 @@ config/ai-providers.json  one profile per AI provider: models, thinking, prices,
 config/frac-sizes.json roles / activities / competencies per brief size                           ← done
 config/outdated.json   OUTDATED list, read per review (OUTDATED_CONFIG_PATH overrides)             ← done
 config/review-rules.json  r3 rule tables: scope per cadre, ladder rules, job areas (REVIEW_RULES_CONFIG_PATH) ← done
+config/state-context/     verified state context pack per state, read on every call (STATE_CONTEXT_DIR)
 docs/spec/             the spec, the r3 review rules, and R3_GAP_ANALYSIS.md (what is built against them)
 migrations/            numbered SQL: 001 schema, 002 jobs.error_code, 003 reviews.fingerprint,      ← done
                        004 ai_calls, 005–006 call start time and thinking tokens, 007 server_runs,

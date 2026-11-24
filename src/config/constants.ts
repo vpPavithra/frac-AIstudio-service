@@ -171,6 +171,8 @@ export const PATHS = Object.freeze({
   fracSizes: text("FRAC_SIZES_CONFIG_PATH", "config/frac-sizes.json"),
   aiProviders: text("AI_PROVIDERS_CONFIG_PATH", "config/ai-providers.json"),
   methodParagraph: text("METHOD_PARAGRAPH_PATH", "config/method.txt"),
+  /** One verified state context pack per state (config/state-context/<state>.json), maintained by the clinical team. */
+  stateContext: text("STATE_CONTEXT_DIR", "config/state-context"),
 });
 
 /**

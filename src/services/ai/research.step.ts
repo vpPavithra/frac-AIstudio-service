@@ -7,15 +7,30 @@
 // skipped when nothing is left. research.origin records which parts came from the documents and which from the agent.
 // Flow: brief -> research -> competencies -> roles & activities -> ladders -> expert check.
 import type { z } from "zod/v4";
-import { DOCUMENTS, LIMITS } from "../../config/constants.ts";
+import { AI, DOCUMENTS, LIMITS } from "../../config/constants.ts";
 import type { Frac, FracResearch, FracSize, FracSource, ResearchField } from "../../models/frac.model.ts";
-import type { Citation } from "../../providers/text/types.ts";
+import type { Citation, ModelActivity } from "../../providers/text/types.ts";
 import { sanitizeCodePrefix } from "../../utils/codes.ts";
 import { JOB_MESSAGES } from "../queue/job-messages.ts";
 import { documentReadPrompt, researchPrompt } from "./prompts.ts";
 import { documentReadOutput, researchOutput } from "./schemas.ts";
 import { linkSources } from "./source-links.ts";
 import { callModel, type StepContext } from "./step-context.ts";
+
+/**
+ * Live progress inside one research call (23 Nov 2026): each web search, the pages it returned, and when the answer
+ * starts, shown as the job's message. Progress only: the call, its cost and its result are unchanged, and a failed
+ * progress write never fails the step. `writing` is the message once the answer starts.
+ */
+function researchActivity(ctx: StepContext, maxSearches: number, writing: string): (activity: ModelActivity) => void {
+  let searches = 0;
+  const show = (msg: string) => void ctx.progress(msg).catch(() => undefined);
+  return (activity) => {
+    if (activity.kind === "search") show(JOB_MESSAGES.researchSearch(activity.query, ++searches, Math.max(maxSearches, searches)));
+    else if (activity.kind === "results") show(JOB_MESSAGES.researchResults(activity.count, activity.sites));
+    else show(writing);
+  };
+}
 
 const SIZES: readonly FracSize[] = ["compact", "standard", "full"];
 
@@ -168,7 +183,10 @@ export async function runResearch(ctx: StepContext): Promise<Partial<Frac>> {
   const searchMaxUses = sources?.length ? 0 : briefDocs.length ? DOCUMENTS.searchesWithDocs : undefined;
   const out = await callModel(ctx, "research", "complex", researchPrompt(frac, feedback, { documents: briefDocs, sources, fixedPostings }),
     { cadre: frac.cadre, state: frac.state, size: frac.size, scope: frac.prompt, feedback, decideSize: frac.sizeBy === "agent", documents: briefDocs.length },
-    researchOutput, { searchMaxUses, onCitations: (found) => (citations = found) });
+    researchOutput, {
+      searchMaxUses, onCitations: (found) => (citations = found),
+      onActivity: researchActivity(ctx, searchMaxUses ?? AI.researchSearchMaxUses, JOB_MESSAGES.researchWriting),
+    });
   const linked = sources?.length ? out.sources : await linkSources(out.sources, citations);
   return researchPatch(frac, { ...out, sources: linked.map((x) => ({ ...x, url: x.url ?? "" })) }, { sources, fixedPostings });
 }
@@ -184,7 +202,8 @@ async function researchFromDocuments(ctx: StepContext, docs: { name: string; tex
   const decideSize = frac.sizeBy === "agent";
   await ctx.progress(JOB_MESSAGES.researchDocuments);
   const read = await callModel(ctx, "research-documents", "default", documentReadPrompt(frac, docs, fixedPostings),
-    { cadre: frac.cadre, state: frac.state, scope: frac.prompt, decideSize, documents: docs.length }, documentReadOutput);
+    { cadre: frac.cadre, state: frac.state, scope: frac.prompt, decideSize, documents: docs.length }, documentReadOutput,
+    { onActivity: researchActivity(ctx, 0, JOB_MESSAGES.researchDocumentsWriting) });
   const split = splitCoverage(read, { sources: !!sources?.length, postings: fixedPostings && frac.postings.length > 0 });
   const todo = [...split.partial, ...split.missing];
   let gap: ResearchOut | null = null;
@@ -194,7 +213,10 @@ async function researchFromDocuments(ctx: StepContext, docs: { name: string; tex
     let citations: Citation[] = [];
     const out = await callModel(ctx, "research", "complex", researchPrompt(frac, undefined, { documents: docs, sources, fixedPostings, known }),
       { cadre: frac.cadre, state: frac.state, size: frac.size, scope: frac.prompt, decideSize, documents: docs.length, gaps: todo },
-      researchOutput, { searchMaxUses: sources?.length ? 0 : DOCUMENTS.searchesWithDocs, onCitations: (found) => (citations = found) });
+      researchOutput, {
+        searchMaxUses: sources?.length ? 0 : DOCUMENTS.searchesWithDocs, onCitations: (found) => (citations = found),
+        onActivity: researchActivity(ctx, sources?.length ? 0 : DOCUMENTS.searchesWithDocs, JOB_MESSAGES.researchWriting),
+      });
     gap = { ...out, sources: sources?.length ? out.sources : (await linkSources(out.sources, citations)).map((x) => ({ ...x, url: x.url ?? "" })) };
   }
   const merged = mergeResearch(read, gap, split, docs.map((d) => d.name));

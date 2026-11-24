@@ -11,7 +11,7 @@ import { AI, LLM } from "../../config/constants.ts";
 import { ApiError } from "../../utils/response.ts";
 import { extractJson } from "./json.ts";
 import { priceUsd } from "./pricing.ts";
-import type { CallUsage, Citation, CompletionRequest, CompletionResult, ModelTier, TextProvider } from "./types.ts";
+import { splitAtCacheBreak, type ModelActivity, type CallUsage, type Citation, type CompletionRequest, type CompletionResult, type ModelTier, type TextProvider } from "./types.ts";
 
 type Message = Anthropic.Beta.BetaMessage;
 
@@ -90,14 +90,14 @@ export class ClaudeTextProvider implements TextProvider {
       request.task === "research" && this.profile.webSearch && AI.researchWebSearch && maxUses > 0
         ? [{ type: "web_search_20260209", name: "web_search", max_uses: maxUses, allowed_domains: AI.researchSearchDomains }]
         : [];
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: request.prompt }];
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: promptContent(request.prompt) }];
     const format = structuredFormat(request.task, request.schema);
     const usage: Required<CallUsage> = { inputTokens: 0, outputTokens: 0, thinkingTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, webSearches: 0 };
 
     let message: Message | null = null;
     const citations: Citation[] = [];
     for (let turn = 0; turn <= LLM.maxResumes; turn++) {
-      message = await this.send(model, request.tier, messages, tools, format);
+      message = await this.send(model, request.tier, messages, tools, format, turn === 0 ? request.onStarted : undefined, request.onActivity);
       if (tools.length) citations.push(...searchCitations(message.content));
       // Summed over resumed turns: each pause_turn resend is billed again
       const u = message.usage;
@@ -143,9 +143,11 @@ export class ClaudeTextProvider implements TextProvider {
     messages: Anthropic.Beta.BetaMessageParam[],
     tools: Anthropic.Beta.BetaToolUnion[],
     format: Anthropic.Beta.BetaJSONOutputFormat | null,
+    onStarted?: () => void,
+    onActivity?: (activity: ModelActivity) => void,
   ) {
     try {
-      return await this.request(model, tier, messages, tools, format);
+      return await this.request(model, tier, messages, tools, format, onStarted, onActivity);
     } catch (err) {
       throw describeApiError(err);
     }
@@ -158,8 +160,10 @@ export class ClaudeTextProvider implements TextProvider {
     messages: Anthropic.Beta.BetaMessageParam[],
     tools: Anthropic.Beta.BetaToolUnion[],
     format: Anthropic.Beta.BetaJSONOutputFormat | null,
+    onStarted?: () => void,
+    onActivity?: (activity: ModelActivity) => void,
   ) {
-    return this.client.beta.messages
+    const stream = this.client.beta.messages
       .stream({
         model,
         max_tokens: LLM.maxTokens,
@@ -170,9 +174,76 @@ export class ClaudeTextProvider implements TextProvider {
         system: "Answer with one JSON object only, in the shape the prompt asks for. No prose before or after it.",
         messages,
         ...(tools.length ? { tools } : {}),
-      })
-      .finalMessage();
+      });
+    if (onStarted) {
+      // The first event arrives once the prompt is processed, which is when its cache entry becomes readable
+      let told = false;
+      stream.on("streamEvent", () => {
+        if (!told) {
+          told = true;
+          onStarted();
+        }
+      });
+    }
+    if (onActivity) watchActivity(stream, onActivity);
+    return stream.finalMessage();
   }
+}
+
+/**
+ * Reports what a streaming call is doing (CompletionRequest.onActivity): a web search once its query is complete, the
+ * pages it returned, and the first text of the answer. A listener that throws is ignored, so progress can never fail
+ * the call.
+ */
+export function watchActivity(stream: { on: (event: never, listener: never) => unknown }, onActivity: (activity: ModelActivity) => void): void {
+  const tell = (activity: ModelActivity) => {
+    try {
+      onActivity(activity);
+    } catch {
+      // progress only
+    }
+  };
+  let writing = false;
+  const on = stream.on as (event: string, listener: (value: unknown) => void) => unknown;
+  on.call(stream, "contentBlock", (value) => {
+    const block = value as { type: string; input?: { query?: unknown }; content?: unknown };
+    if (block.type === "server_tool_use" && typeof block.input?.query === "string") {
+      tell({ kind: "search", query: block.input.query });
+    } else if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+      const urls = (block.content as { url?: unknown }[]).map((r) => (typeof r.url === "string" ? r.url : "")).filter(Boolean);
+      const sites = [...new Set(urls.map(siteOf).filter(Boolean))];
+      tell({ kind: "results", count: urls.length, sites });
+    }
+  });
+  on.call(stream, "streamEvent", (value) => {
+    const event = value as { type: string; content_block?: { type?: string } };
+    if (!writing && event.type === "content_block_start" && event.content_block?.type === "text") {
+      writing = true;
+      tell({ kind: "writing" });
+    }
+  });
+}
+
+/** "https://www.nhm.gov.in/a/b" → "nhm.gov.in"; "" when it is not a URL. */
+const siteOf = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * The user message for a prompt: with a CACHE_BREAK, the shared part as its own block marked for caching (5-minute
+ * entry, refreshed by every read) followed by the rest; without one, the prompt as plain text.
+ */
+export function promptContent(prompt: string): string | Anthropic.Beta.BetaTextBlockParam[] {
+  const parts = splitAtCacheBreak(prompt);
+  if (!parts) return prompt;
+  return [
+    { type: "text", text: parts.cached, cache_control: { type: "ephemeral" } },
+    { type: "text", text: parts.rest },
+  ];
 }
 
 /** SDK errors (after its own retries) as the coded errors the portal shows on the job. */

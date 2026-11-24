@@ -134,7 +134,7 @@ export class ChecklistReviewer implements AgentReviewer {
       todo,
       REVIEW.checklistBatchSize,
       REVIEW.checklistParallel,
-      async (batch) => {
+      async (batch, started) => {
         const comps = batch.map((p) => p.comp);
         const out = await askModel(
           {
@@ -143,6 +143,7 @@ export class ChecklistReviewer implements AgentReviewer {
             tier: "complex",
             prompt: reviewChecklistPrompt(cadre, state ?? "", comps, batch.flatMap((p) => p.hits)),
             input: { cadre, state, competencies: comps },
+            onStarted: started,
           },
           reviewChecklistOutput,
           input.recordUsage,
@@ -151,6 +152,8 @@ export class ChecklistReviewer implements AgentReviewer {
         return batch.map((p) => ({ key: p.key, item: out.items.find((i) => i.code === p.comp.code) ?? { code: p.comp.code, scope: [], accuracy: [] } }));
       },
       async () => undefined,
+      // No warmFirst: the checklist's shared opening (~330 tokens without a state pack) is under the 512-token minimum
+      // Claude caches, so holding the other batches back would only add delay (measured 23 Nov 2026)
     );
     if (this.answers && asked.length) await this.answers.putMany(asked.map((a) => ({ key: a.key, kind: "competency" as const, answer: a.item })));
     const answerOf = new Map<string, unknown>([...stored, ...asked.map((a) => [a.key, a.item] as const)]);

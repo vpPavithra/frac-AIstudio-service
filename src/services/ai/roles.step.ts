@@ -40,13 +40,14 @@ async function writeActivities(ctx: StepContext, roles: { code: string; title: s
     roles,
     BATCH.size,
     BATCH.parallel,
-    async (batch) => {
+    async (batch, started) => {
       const out = await callModel(ctx, "activities", "default", activitiesPrompt(frac, batch, target.acts, feedback),
-        { cadre: frac.cadre, roles: batch, postings, count: target.acts, feedback }, activitiesOutput);
+        { cadre: frac.cadre, roles: batch, postings, count: target.acts, feedback }, activitiesOutput, { onStarted: started });
       // Matched by role code; a role the model skipped gets no activities rather than failing the step
       return batch.map((role) => ({ role, activities: out.roles.find((r) => r.code === role.code)?.activities ?? [] }));
     },
     (_, done) => ctx.progress(JOB_MESSAGES.activities(roles.length), done, roles.length),
+    { warmFirst: true },
   );
   return new Map(written.map(({ role, activities }) => [
     role.code,

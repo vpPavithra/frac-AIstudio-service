@@ -7,6 +7,15 @@ import { DOCUMENTS } from "../../config/constants.ts";
 import { loadReviewRules } from "../../config/review-rules.ts";
 import { cadreFamily } from "../review-engine/rules.ts";
 import { SIZE_TARGETS } from "./sizes.ts";
+import { loadStateContext, type StateContextPack } from "../../config/state-context.ts";
+import { CACHE_BREAK } from "../../providers/text/types.ts";
+
+/**
+ * Prompt caching (23 Nov 2026): the batched prompts (activities, ladders, the review checklist) put this element after
+ * the part every batch of the job shares; join("\n\n") turns it into CACHE_BREAK. Everything before it must be the
+ * same in every batch of one job, or the cache misses.
+ */
+const CACHE_HERE = CACHE_BREAK.trim();
 
 // Prompt builders, structured as spec 5.2–5.5 and rules r3 §6 describe. METHOD, SOURCE_LIBRARY, KAUSHAL,
 // PERSONAS and VIDYA carry the spec's rules (section 3) so any real provider works as is. If the prototype file
@@ -65,6 +74,25 @@ const brief = (f: Frac) =>
  * (19 Nov 2026): callModel puts it first, as the top priority (step-context.ts withTeamDirection). The builders still
  * take `feedback` so the call sites read the same; here it only notes that a revise keeps the team's edits otherwise.
  */
+/** One verified state context entry as a prompt line: category, name, what it is, and its source. */
+const stateLine = (e: StateContextPack["entries"][number]) =>
+  `- [${e.category}] ${e.name}${e.detail ? `: ${e.detail}` : ""} (source: ${[e.source.title, e.source.issuer, e.source.year].filter(Boolean).join(", ")})`;
+
+/**
+ * The state's verified context pack (config/state-context, 23 Nov 2026) for the Creator prompts: names to use exactly,
+ * with their sources, so the FRAC reflects the state without the agent guessing scheme or portal names. Empty when
+ * the state has no pack, which leaves the prompt as before.
+ */
+export const stateContext = (f: Pick<Frac, "state" | "cadre">): string => {
+  const pack = loadStateContext(f.state, f.cadre);
+  if (!pack) return "";
+  return `VERIFIED STATE CONTEXT: ${pack.state} (checked by the state's clinical team${pack.updated ? `, ${pack.updated}` : ""}). Where the job involves them, use these names exactly and cite the source. They are the only state-specific schemes, portals and names you may add beyond what the brief and the team's documents state; anything else stays out or goes in "verify".
+${pack.entries.map(stateLine).join("\n")}`;
+};
+
+/** The brief followed by the state's verified context, for the prompts that write or fix FRAC content. */
+const briefWithState = (f: Frac) => [brief(f), stateContext(f)].filter(Boolean).join("\n\n");
+
 const revise = (feedback?: string) =>
   feedback ? "This is a revise: keep what the team edited, except where the TEAM FEEDBACK at the top asks for a change." : "";
 const scope = (f: Frac) =>
@@ -161,7 +189,7 @@ const knownBlock = (known: KnownResearch, docNames: string[]) => {
  */
 export const documentReadPrompt = (f: Frac, documents: { name: string; text: string }[], fixedPostings = false) => {
   const decideSize = sizeUndecided(f);
-  return [KAUSHAL, brief(f), METHOD,
+  return [KAUSHAL, briefWithState(f), METHOD,
     teamDocuments(documents, "TEAM DOCUMENTS (read these only)"),
     fixedPostings && f.postings.length ? `POSTINGS (fixed by the team; return them unchanged): ${postings(f)}` : "",
     decideSize ? `SIZE: choose the size that fits the breadth of this job as the documents describe it: ${sizeChoices()}.` : "",
@@ -180,7 +208,7 @@ export const researchPrompt = (f: Frac, feedback?: string, extras: ResearchExtra
   const sources = extras.sources?.length ? extras.sources : null;
   const known = extras.known;
   const docs = extras.documents ?? [];
-  return [KAUSHAL, brief(f), METHOD, SOURCE_LIBRARY,
+  return [KAUSHAL, briefWithState(f), METHOD, SOURCE_LIBRARY,
     f.research ? `PREVIOUS RESEARCH:\n${JSON.stringify(f.research)}` : "", revise(feedback),
     known ? knownBlock(known, docs.map((d) => d.name)) : teamDocuments(docs),
     sources ? `SOURCES (the team's standard list: work from these only, do not search, and leave "sources" empty in the answer):\n${sources.map((x) => `- ${x.title} (${[x.issuer, x.year].filter(Boolean).join(", ")})`).join("\n")}` : "",
@@ -197,7 +225,7 @@ export const researchPrompt = (f: Frac, feedback?: string, extras: ResearchExtra
 
 /** Step 3a (spec 5.3): `count` roles from the edited research. On revise it lists the previous role titles. */
 export const rolesPrompt = (f: Frac, count: number, feedback?: string) =>
-  [KAUSHAL, brief(f), `RESEARCH (treat as authoritative):\n${f.research?.summary ?? ""}`, scope(f), `POSTINGS: ${postings(f)}`, METHOD,
+  [KAUSHAL, briefWithState(f), `RESEARCH (treat as authoritative):\n${f.research?.summary ?? ""}`, scope(f), `POSTINGS: ${postings(f)}`, METHOD,
     f.roles.length ? `PREVIOUS ROLES:\n${f.roles.map((r) => `${r.code} ${r.title}`).join("\n")}` : "", revise(feedback),
     `List ${count} roles covering the whole job across all postings. Write each role as an action. Include non-clinical work: records, stock, supervision, mobilisation. "source" names the document the role comes from.`,
     `${JSON_ONLY}\n{"roles":[{"title":"","source":""}]}`].filter(Boolean).join("\n\n");
@@ -213,7 +241,7 @@ export const activitiesPrompt = (f: Frac, roles: { code: string; title: string }
     .map((x) => `${x.r.code}:\n${x.acts.map((a) => `- ${a.text}`).join("\n")}`);
   const keys = f.postings.map((p) => p.key);
   const perPosting = keys.length ? ` give Yes or No for every posting (${keys.join(", ")}),` : "";
-  return [KAUSHAL, brief(f), scope(f), reviewGuard(f), METHOD, `POSTINGS: ${postings(f)}`,
+  return [KAUSHAL, briefWithState(f), scope(f), reviewGuard(f), METHOD, `POSTINGS: ${postings(f)}`, CACHE_HERE,
     `ROLES:\n${roles.map((r) => `${r.code} ${r.title}`).join("\n")}`,
     earlier.length ? `EARLIER ACTIVITIES (keep the good ones):\n${earlier.join("\n")}` : "", revise(feedback),
     `For each role, write ${count} observable workplace activities with performance verbs. For each activity${perPosting} give the source document and the source tier (JD | Programme guideline | Facility standard | Inferred – verify).`,
@@ -226,7 +254,7 @@ export const activitiesPrompt = (f: Frac, roles: { code: string; title: string }
  */
 export const competenciesPrompt = (f: Frac, count: number, feedback?: string) => {
   const prefix = f.codePrefix || "C";
-  return [KAUSHAL, brief(f), reviewGuard(f), METHOD,
+  return [KAUSHAL, briefWithState(f), reviewGuard(f), METHOD,
     `ACTIVITIES:\n${f.roles.flatMap((r) => r.activities.map((a) => `${a.code} ${a.text}`)).join("\n")}`,
     f.competencies.length ? `EXISTING COMPETENCIES (keep existing codes; mint new codes after the highest one):\n${f.competencies.map((c) => `${c.code} ${c.label}`).join("\n")}` : "",
     revise(feedback),
@@ -240,7 +268,7 @@ export const competenciesPrompt = (f: Frac, count: number, feedback?: string) =>
  */
 export const competenciesFromResearchPrompt = (f: Frac, count: number, documents: { name: string; text: string }[], feedback?: string) => {
   const prefix = f.codePrefix || "C";
-  return [KAUSHAL, SOURCE_DATA, brief(f), reviewGuard(f), METHOD,
+  return [KAUSHAL, SOURCE_DATA, briefWithState(f), reviewGuard(f), METHOD,
     f.research ? `RESEARCH\nSummary: ${f.research.summary}\n${scope(f)}\nSTATE CONTEXT:\n${f.research.stateContext}` : "",
     `POSTINGS: ${postings(f)}`,
     teamDocuments(documents, "JOB DESCRIPTION AND ORDERS FROM THE TEAM (authoritative)"),
@@ -303,7 +331,7 @@ export const fixFindingsPrompt = (f: Frac, findings: FixFindingInput[], maxNew: 
   const activities = f.roles.flatMap((r) => r.activities.map((a) => ({ role: r, a })))
     .filter(({ a }) => named.has(a.code.toUpperCase()));
   const competencies = f.competencies.filter((c) => named.has(c.code.toUpperCase()));
-  return [PERSONAS, SOURCE_DATA, brief(f),
+  return [PERSONAS, SOURCE_DATA, briefWithState(f),
     f.research ? `RESEARCH\nSummary: ${f.research.summary}\n${scope(f)}\nSTATE CONTEXT:\n${f.research.stateContext}` : "",
     `POSTINGS: ${postings(f)}`,
     `FINDINGS TO FIX:\n${findings.map((x, i) => `${i + 1}. [${x.check}] ${x.title}\n   ${x.detail}\n   Suggested fix: ${x.fix || "-"}\n   Names: ${x.refs.join(", ") || "-"}`).join("\n")}`,
@@ -351,17 +379,18 @@ export const feedbackAgentPrompt = (f: Frac, step: string, sources: FeedbackSour
     `The team wrote the feedback on the ${TAB_NAMES[step] ?? step} tab. Your job is to carry it out on the FRAC's competencies, roles and mappings before the ${TAB_NAMES[step] ?? step} step runs. The feedback may refer to any source below, by file name or by what it is ("the dictionary", "the template", "the competency sheet", "the job description").`,
     `SOURCES:\n${sources.map(block).join("\n\n")}`,
     `Decide, following the feedback exactly:
-- competencies: set change true only when the feedback asks to choose, add, drop or change competencies. Then list every competency the FRAC should have, in order. For one taken from a source give "from" (its ref, e.g. "D1") and its "code" exactly as listed, and leave the other fields empty unless the feedback asks to change them. For one the feedback asks you to write, use "from":"NEW" with a new code and all fields.
-- roles: set change true only when the feedback asks to choose, take, drop or change roles. Then list every role the FRAC should have, in order: "from" and the role "code" as listed (all its activities come with it; give "title" only to rename it). Use "from":"NEW" with a title and its activities only when the feedback asks you to write a role.
+- competencies: set change true only when the feedback asks to choose, take or drop competencies that a source lists (for example "only ASHA1 to ASHA5 from the competency sheet", "drop C7"). Then list every competency the FRAC should have, in order, each with "from" (its ref, e.g. "D1") and its "code" exactly as listed; leave the other fields empty unless the feedback asks to rename or retype that competency.
+- roles: set change true only when the feedback asks to choose, take or drop roles that a source lists (for example "take the roles from the dictionary"). Then list every role the FRAC should have, in order: "from" and the role "code" as listed (all its activities come with it; give "title" only to rename it).
+- You only choose rows that the sources list. Never write a new competency, role or activity. Feedback that asks to add, write, include or change content (for example "include a digital literacy competency", "shorter activities") is not a choice: leave that section unchanged (change false) and put the feedback in remaining, so the step writes it.
 - mapping: whenever the FRAC will have both activities and competencies and roles or competencies change, map every activity of the roles it will have to exactly one of the competencies it will have, at the level the job demands (l = 1–5, usually 3 or 4). Name an activity by source and code, e.g. "D2:A14" for a role taken from D2, or "F:A3" for a role the FRAC keeps. Use only competency codes the FRAC will have.
-- remaining: the part of the feedback that is not about which competencies and roles to have or how to map (research facts, wording, level ladders), word for word, for the step to apply. Empty when nothing is left.
+- remaining: the part of the feedback that is not a choice of rows from the sources or the mapping (content to add or write, research facts, wording, level ladders), word for word, for the step to apply. Empty when nothing is left.
 - notApplied: only points you did not carry out at all (for example roles from a dictionary that is not uploaded), with a one-line reason the team can act on, such as which file to upload. A point you carried out never goes here, even with a caveat.
 - notes: caveats about what you did, one line each (a choice you had to make, a document that does not fit the cadre or state). Empty when none.
 - summary: one plain sentence on what you did.
 In summary, notApplied and notes, name documents by their file name, never by ref (D1, F).
 Never invent a code or a row a source does not list; if the feedback names something that is not there, report it in notApplied.`,
     `${JSON_ONLY}
-{"summary":"","competencies":{"change":true,"items":[{"from":"D1","code":"","label":"","description":"","type":"","area":"","kcm":""}]},"roles":{"change":true,"items":[{"from":"D2","code":"R1","title":"","activities":[]}]},"mapping":[{"a":"D2:A1","c":"","l":3}],"remaining":"","notApplied":[{"point":"","reason":""}]}`,
+{"summary":"","competencies":{"change":true,"items":[{"from":"D1","code":"","label":"","description":"","type":"","area":"","kcm":""}]},"roles":{"change":true,"items":[{"from":"D2","code":"R1","title":""}]},"mapping":[{"a":"D2:A1","c":"","l":3}],"remaining":"","notApplied":[{"point":"","reason":""}]}`,
   ].filter(Boolean).join("\n\n");
 };
 
@@ -376,7 +405,7 @@ export const laddersPrompt = (f: Frac, codes: string[], feedback?: string) => {
     [`${c.code} ${c.label} [${c.type}] — ${c.description}`,
       `Used by: ${usedBy(c.code).join("; ") || "none"}`,
       c.levels ? `Current ladder:\n${c.levels.map((l, i) => `L${i + 1} ${l.label} :: ${l.desc}`).join("\n")}` : ""].filter(Boolean).join("\n"));
-  return [PERSONAS, brief(f), scope(f), reviewGuard(f), METHOD, `COMPETENCIES:\n${blocks.join("\n\n")}`, revise(feedback),
+  return [PERSONAS, briefWithState(f), scope(f), reviewGuard(f), METHOD, CACHE_HERE, `COMPETENCIES:\n${blocks.join("\n\n")}`, revise(feedback),
     "Kaushal writes and Vidya checks every clinical fact. For each competency write L1–L5. Each level has a one-line label that starts with a measurable verb and differs from the other levels, and a desc of 2–4 indicators (first indicator on the first line, each further one on a new line starting with \"-\"). Levels are cumulative; L5 covers audit, mentoring and improving the system. Clinical content follows current Indian national guidelines and stays within the authorised scope.",
     `${JSON_ONLY}\n{"ladders":[{"code":"","levels":[{"label":"","desc":""},{"label":"","desc":""},{"label":"","desc":""},{"label":"","desc":""},{"label":"","desc":""}]}]}`].filter(Boolean).join("\n\n");
 };
@@ -400,7 +429,7 @@ const CODE_CHECKS = `ALREADY CHECKED IN CODE (do NOT flag these): measurable ver
  * `scopeHits` are code-found scope problems in this batch, listed so the model does not flag them again.
  */
 export const reviewChecklistPrompt = (cadre: string, state: string, comps: ChecklistCompetency[], scopeHits: string[]) =>
-  [VIDYA, SOURCE_DATA, `Cadre: ${cadre}\nState: ${state || "India (national baseline)"}`, CODE_CHECKS,
+  [VIDYA, SOURCE_DATA, `Cadre: ${cadre}\nState: ${state || "India (national baseline)"}`, reviewStateContext(cadre, state, "checklist"), CODE_CHECKS, CACHE_HERE,
     scopeHits.length ? `SCOPE PROBLEMS CODE ALREADY FOUND IN THESE COMPETENCIES (do NOT repeat):\n${scopeHits.join("\n")}` : "",
     `COMPETENCIES:\n${comps.map((c) => `${c.code}\n${c.text}`).join("\n\n")}`,
     `Answer the same two questions for every competency above.
@@ -409,11 +438,26 @@ Q2 Accuracy: does any sentence state a drug, dose, schedule, cut-off, protocol, 
 Flag only what you are sure of. Every flag copies 6–25 consecutive words exactly from the competency into "quote". An empty list is a good answer.`,
     `${JSON_ONLY}\n{"items":[{"code":"","scope":[{"quote":"","act":"","basis":""}],"accuracy":[{"quote":"","issue":"","correct":""}]}]}`].filter(Boolean).join("\n\n");
 
+/**
+ * The state's verified context pack for the expert check: in the checklist, so a correct state scheme or portal is not
+ * flagged as wrong (Q2); in state fit, as what the FRAC is expected to reflect, so a gap names a listed item and only
+ * names outside the list need "(verify)" (Q3). Empty when the state has no pack.
+ */
+const reviewStateContext = (cadre: string, state: string, use: "checklist" | "state-fit"): string => {
+  const pack = loadStateContext(state, cadre);
+  if (!pack) return "";
+  const why = use === "checklist"
+    ? "These are correct and current for the state: do not flag them as wrong or outdated."
+    : "The FRAC should reflect these where they apply to the job. A state-fit item may name one of them as missing without \"(verify)\"; any other state-specific name still needs \"(verify)\".";
+  return `VERIFIED STATE CONTEXT: ${pack.state} (checked by the state's clinical team${pack.updated ? `, ${pack.updated}` : ""}). ${why}
+${pack.entries.map(stateLine).join("\n")}`;
+};
+
 /** Rules r3 §6.2: the only categories a state-fit item may use; ai-review.service.ts also orders by them. */
 export const STATE_CATEGORIES = ["Disease burden", "Delivery and referral", "Language and culture", "State schemes", "Geography and access"] as const;
 
 /** Q3 state fit, only when a state is set (rules §6.2). */
 export const reviewStatePrompt = (cadre: string, state: string, serialized: string) =>
-  [VIDYA, SOURCE_DATA, `Cadre: ${cadre}\nState: ${state}`, `FRAC:\n${serialized}`,
+  [VIDYA, SOURCE_DATA, `Cadre: ${cadre}\nState: ${state}`, reviewStateContext(cadre, state, "state-fit"), `FRAC:\n${serialized}`,
     `Q3 State fit: what is this FRAC missing that is specific to ${state}? Use only these categories: ${STATE_CATEGORIES.join(", ")}. At most 6 items, one sentence each, citing the competency or activity codes it concerns. Mark anything you are unsure of "(verify)".`,
-    `${JSON_ONLY}\n{"items":[{"category":"","item":"one sentence","refs":["codes"]}]}`].join("\n\n");
+    `${JSON_ONLY}\n{"items":[{"category":"","item":"one sentence","refs":["codes"]}]}`].filter(Boolean).join("\n\n");

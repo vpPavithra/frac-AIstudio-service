@@ -1,14 +1,15 @@
 // TEAM FEEDBACK AGENT (19 Nov 2026). Runs first in a step job whenever the team gave feedback or instructions; with
 // neither, the step runs its normal flow and this is never called. One complex-tier call reads the feedback, the FRAC
 // as it is, and every uploaded document (the competencies and roles each sheet or dictionary holds, and the text of
-// job descriptions). The agent decides which competencies and roles the FRAC should have (taken from a document, kept
-// from the FRAC, or written new when the feedback asks) and maps every activity to a competency@level. It answers by
+// job descriptions). The agent decides which competencies and roles the FRAC should have, choosing only rows that exist
+// (from a document or the FRAC), and maps every activity to a competency@level. It never writes new rows: feedback such
+// as "include a digital literacy competency" is left for the step, which builds the whole set with the feedback first. It answers by
 // reference: code copies each picked row exactly as uploaded (codes, wording, postings, ladders), so nothing is
 // retyped. Then FracService.startStep runs the clicked step with whatever feedback is left, unless the agent already
 // replaced that step's own section.
 // Flow: feedback agent (when feedback) -> the clicked step -> log and version.
 import type { FracDocument } from "../../models/document.model.ts";
-import type { Frac, FracActivity, FracCompetency, FracRole, Posting } from "../../models/frac.model.ts";
+import type { Frac, FracCompetency, FracRole, Posting } from "../../models/frac.model.ts";
 import { DOCUMENTS } from "../../config/constants.ts";
 import { JOB_MESSAGES } from "../queue/job-messages.ts";
 import { renumberRoles } from "./roles.step.ts";
@@ -74,10 +75,8 @@ function pickCompetency(item: FeedbackAgentOutput["competencies"]["items"][numbe
       levels: sameLabel ? row.levels : null,
     };
   }
-  // Written new because the feedback asked for it; needs a code and a name
-  if (norm(item.from) !== "NEW" || !item.code.trim() || !item.label.trim()) return null;
-  return { code: item.code.trim(), label: item.label.trim(), description: item.description.trim(), type: item.type.trim() || "Domain",
-    area: item.area.trim(), kcm: item.kcm.trim() || "Domain – department-defined", levels: null };
+  // The agent only chooses rows that exist; writing new ones is the step's job (it gets the feedback first)
+  return null;
 }
 
 /** One role the agent picked, with every activity under it as uploaded, each keyed by its source ("D2:A14"). */
@@ -91,10 +90,7 @@ function pickRole(item: FeedbackAgentOutput["roles"]["items"][number], sources: 
       keys: row.activities.map((a) => `${source!.ref}:${norm(a.code)}`),
     };
   }
-  if (norm(item.from) !== "NEW" || !item.title.trim()) return null;
-  const activities: FracActivity[] = item.activities.filter((t) => t.trim())
-    .map((text) => ({ code: "", text: text.trim(), postings: {}, source: "Team feedback", tier: "Inferred – verify", comp: "" }));
-  return { source: null, role: { code: "", title: item.title.trim(), source: "Team feedback", activities } as FracRole, keys: activities.map(() => "") };
+  return null;
 }
 
 /**
@@ -107,10 +103,15 @@ export function applyFeedbackPlan(frac: Frac, sources: Source[], out: FeedbackAg
   const applied: string[] = [];
   const patch: Partial<Frac> = {};
 
+  // Rows the agent tried to write itself are ignored, not reported: the step writes them, with the feedback first
+  const chosen = <T extends { from: string }>(items: T[]) => items.filter((i) => norm(i.from) !== "NEW");
+  const compItems = chosen(out.competencies.items);
+  const roleItems = chosen(out.roles.items);
+
   let competencies = frac.competencies;
-  if (out.competencies.change) {
+  if (out.competencies.change && compItems.length) {
     const picked: FracCompetency[] = [];
-    for (const item of out.competencies.items) {
+    for (const item of compItems) {
       const c = pickCompetency(item, byRef);
       if (!c) notApplied.push({ point: `Competency ${item.code || item.label}`, reason: `Not found in ${item.from}.` });
       else if (!picked.some((p) => norm(p.code) === norm(c.code))) picked.push(c);
@@ -118,7 +119,7 @@ export function applyFeedbackPlan(frac: Frac, sources: Source[], out: FeedbackAg
     if (picked.length) {
       competencies = picked;
       patch.competencies = picked;
-      const from = [...new Set(out.competencies.items.map((i) => byRef.get(norm(i.from))?.name ?? "the feedback"))];
+      const from = [...new Set(compItems.map((i) => byRef.get(norm(i.from))?.name).filter(Boolean))];
       applied.push(`${picked.length} ${picked.length === 1 ? "competency" : "competencies"} (${picked.map((c) => c.code).join(", ")}) from ${from.join(", ")}`);
     } else {
       notApplied.push({ point: "Competencies", reason: "None of the competencies the agent picked were found, so the competencies were left as they were." });
@@ -139,8 +140,8 @@ export function applyFeedbackPlan(frac: Frac, sources: Source[], out: FeedbackAg
   if (unknown.size) notApplied.push({ point: "Mapping", reason: `Skipped mappings to ${[...unknown].join(", ")}, which this FRAC does not have.` });
 
   let roles: FracRole[];
-  if (out.roles.change) {
-    const picked = out.roles.items.map((item) => ({ item, hit: pickRole(item, byRef) }));
+  if (out.roles.change && roleItems.length) {
+    const picked = roleItems.map((item) => ({ item, hit: pickRole(item, byRef) }));
     for (const { item, hit } of picked) if (!hit) notApplied.push({ point: `Role ${item.code || item.title}`, reason: `Not found in ${item.from}.` });
     const hits = picked.flatMap(({ hit }) => (hit ? [hit] : []));
     if (hits.length) {
@@ -148,9 +149,9 @@ export function applyFeedbackPlan(frac: Frac, sources: Source[], out: FeedbackAg
       roles = renumberRoles(roles);
       patch.roles = roles;
       // Postings follow the roles: the Yes/No columns of the document the roles came from
-      const postingSource = hits.find((h) => h.source && h.source.ref !== "F" && h.source.postings.length)?.source;
+      const postingSource = hits.find((h) => h.source.ref !== "F" && h.source.postings.length)?.source;
       if (postingSource) patch.postings = postingSource.postings;
-      const from = [...new Set(hits.map((h) => h.source?.name ?? "the feedback"))];
+      const from = [...new Set(hits.map((h) => h.source.name))];
       const acts = roles.reduce((n, r) => n + r.activities.length, 0);
       applied.push(`${roles.length} ${roles.length === 1 ? "role" : "roles"} with ${acts} activities from ${from.join(", ")}`);
     } else {
@@ -181,7 +182,7 @@ export function applyFeedbackPlan(frac: Frac, sources: Source[], out: FeedbackAg
       notApplied,
       notes: out.notes.map((n) => n.trim()).filter(Boolean),
       remaining: out.remaining.trim(),
-      changed: { competencies: !!patch.competencies, roles: !!patch.roles && out.roles.change },
+      changed: { competencies: !!patch.competencies, roles: !!patch.roles && out.roles.change && roleItems.length > 0 },
     },
   };
 }

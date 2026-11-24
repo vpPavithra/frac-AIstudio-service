@@ -81,6 +81,20 @@ describe("applyFeedbackPlan", () => {
     expect(r.outcome.notApplied).toEqual([]);
   });
 
+  it("never writes a new row: an \"add a competency\" answer leaves the competencies to the step", () => {
+    const empty = { ...frac, competencies: [] } as Frac;
+    const added = feedbackAgentOutput.parse({
+      competencies: { change: true, items: [{ from: "NEW", code: "DIG-01", label: "Digital literacy" }] },
+      remaining: "Include a digital literacy competency",
+    });
+    const r = applyFeedbackPlan(empty, feedbackSources(empty, []), added);
+    expect(r.patch.competencies).toBeUndefined();
+    expect(r.outcome.changed.competencies).toBe(false);
+    expect(r.outcome.notApplied).toEqual([]);
+    expect(stepAfterFeedback("competencies", "Include a digital literacy competency", undefined, r.outcome))
+      .toEqual({ run: true, feedback: "Include a digital literacy competency", guidance: undefined, notApplied: [] });
+  });
+
   it("changes nothing when the agent leaves both sections alone", () => {
     const r = applyFeedbackPlan(frac, sources, feedbackAgentOutput.parse({ remaining: "Add the 104 helpline" }));
     expect(r.patch).toEqual({});

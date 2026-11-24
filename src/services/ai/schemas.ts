@@ -122,7 +122,7 @@ export const laddersOutput = z.object({
 
 /**
  * The team feedback agent (feedback-agent.ts): which competencies and roles the FRAC should have, by reference to a
- * source ("F" the FRAC, "D1".. a document, "NEW" written because the feedback asked), and the mapping of every activity
+ * source ("F" the FRAC, "D1".. a document; it never writes new rows), and the mapping of every activity
  * ("D2:A14" or "F:A3") to a competency at a level. `change: false` leaves that section as it is.
  */
 export const feedbackAgentOutput = z.object({
@@ -133,7 +133,7 @@ export const feedbackAgentOutput = z.object({
   }).default({ change: false, items: [] }),
   roles: z.object({
     change: z.boolean().default(false),
-    items: z.array(z.object({ from: s(), code: s(), title: s(), activities: lines() })).default([]),
+    items: z.array(z.object({ from: s(), code: s(), title: s() })).default([]),
   }).default({ change: false, items: [] }),
   mapping: z.array(z.object({ a: z.string(), c: z.string(), l: z.number().default(3) })).default([]),
   remaining: s(),

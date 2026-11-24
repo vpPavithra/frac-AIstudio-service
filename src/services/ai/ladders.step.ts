@@ -37,11 +37,11 @@ export async function runLadders(ctx: StepContext): Promise<Partial<Frac>> {
     targets,
     BATCH.size,
     BATCH.parallel,
-    async (batch) => {
+    async (batch, started) => {
       const codes = batch.map((c) => c.code);
       const out = await callModel(ctx, "ladders", "default", laddersPrompt(frac, codes, feedback),
         { competencies: batch.map((c) => ({ code: c.code, label: c.label, type: c.type, description: c.description })), feedback },
-        laddersOutput);
+        laddersOutput, { onStarted: started });
       // Drop ladders for codes outside this batch; a code the model skipped keeps its old ladder (or null)
       return out.ladders.filter((l) => codes.includes(l.code));
     },
@@ -51,6 +51,8 @@ export async function runLadders(ctx: StepContext): Promise<Partial<Frac>> {
       await ctx.save((latest) => ({ competencies: withLadders(latest.competencies, written), reviewStale: !!latest.review }));
       await ctx.progress(JOB_MESSAGES.ladders(targets.length), done, targets.length);
     },
+    // Every batch shares the prompt's opening, cached by the first batch (prompt caching, 23 Nov 2026)
+    { warmFirst: true },
   );
   return {};
 }

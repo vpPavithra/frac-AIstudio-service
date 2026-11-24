@@ -83,3 +83,59 @@ describe("Claude web search citations", () => {
     ]);
   });
 });
+
+describe("Claude prompt caching", () => {
+  it("sends the part before the cache break as a cached block, and the rest after it", async () => {
+    const { promptContent } = await import("./claude.ts");
+    const { CACHE_BREAK } = await import("./types.ts");
+    expect(promptContent(`SHARED RULES${CACHE_BREAK}BATCH 1`)).toEqual([
+      { type: "text", text: "SHARED RULES", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "BATCH 1" },
+    ]);
+  });
+
+  it("sends a prompt without a cache break as plain text", async () => {
+    const { promptContent } = await import("./claude.ts");
+    expect(promptContent("ONE CALL")).toBe("ONE CALL");
+  });
+});
+
+describe("Claude live progress (research)", () => {
+  it("reports each web search, its pages and the start of the answer, once each", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { watchActivity } = await import("./claude.ts");
+    const stream = new EventEmitter();
+    const seen: unknown[] = [];
+    watchActivity(stream as never, (a) => seen.push(a));
+    stream.emit("contentBlock", { type: "thinking" });
+    stream.emit("contentBlock", { type: "server_tool_use", input: { query: "ASHA job responsibilities Karnataka" } });
+    stream.emit("contentBlock", { type: "web_search_tool_result", content: [
+      { url: "https://www.nhm.gov.in/a" }, { url: "https://nhsrcindia.org/b" }, { url: "https://nhm.gov.in/c" },
+    ] });
+    stream.emit("streamEvent", { type: "content_block_start", content_block: { type: "text" } });
+    stream.emit("streamEvent", { type: "content_block_start", content_block: { type: "text" } });
+    expect(seen).toEqual([
+      { kind: "search", query: "ASHA job responsibilities Karnataka" },
+      { kind: "results", count: 3, sites: ["nhm.gov.in", "nhsrcindia.org"] },
+      { kind: "writing" },
+    ]);
+  });
+
+  it("never lets a failing progress listener break the call", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { watchActivity } = await import("./claude.ts");
+    const stream = new EventEmitter();
+    watchActivity(stream as never, () => { throw new Error("progress write failed"); });
+    expect(() => stream.emit("streamEvent", { type: "content_block_start", content_block: { type: "text" } })).not.toThrow();
+  });
+});
+
+describe("research progress messages", () => {
+  it("reads as the user will see them", async () => {
+    const { JOB_MESSAGES } = await import("../../services/queue/job-messages.ts");
+    expect(JOB_MESSAGES.researchSearch("ASHA duties Karnataka", 1, 3)).toBe("Searching: ASHA duties Karnataka (1 of 3)…");
+    expect(JOB_MESSAGES.researchSearch("ASHA duties", 1, 1)).toBe("Searching: ASHA duties…");
+    expect(JOB_MESSAGES.researchResults(4, ["nhm.gov.in", "nhsrcindia.org", "mohfw.gov.in"])).toBe("Read 4 pages, e.g. nhm.gov.in, nhsrcindia.org…");
+    expect(JOB_MESSAGES.researchResults(1, [])).toBe("Read 1 page…");
+  });
+});

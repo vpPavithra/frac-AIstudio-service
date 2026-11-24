@@ -343,7 +343,15 @@ patterns, the five state categories, `ENGINE_VERSION`, and the Excel layout.
   cancellation.
 - **"Fix these competencies"** always rewrites ladders, so it cannot clear a finding about a label (too broad, KCM
   name) or about the whole FRAC (state fit). Proposed: a `fixWith` per finding that routes it to the step that can fix it.
-- **Prompt caching** is not used: batches start together, so every call would miss and pay the cache-write price.
+- **Prompt caching** (23 Nov 2026) covers the activities and ladder batches: their prompts mark the part every batch
+  shares (`CACHE_BREAK` in `providers/text/types.ts`, about 3,100 tokens: personas, brief, state context, scope,
+  METHOD), the Claude provider sends it as a cached block, and `runInBatches({ warmFirst })` starts the other batches
+  once the first batch's answer starts arriving, so they read the entry instead of each writing one. The review
+  checklist carries the marker too, but its shared part (~330 tokens) is under Claude's 512-token minimum, so it does
+  not cache and its batches are not held back. Cache reads and writes are logged per call in `ai_calls`.
+- **State context packs** (23 Nov 2026): `config/state-context/<state>.json`, loaded by `config/state-context.ts`
+  on every call. Only entries marked `verified` with a source reach the prompts (research, competencies, roles,
+  activities, ladders, Fix all, and the expert check's checklist and state fit). See the folder's README.
 - **Spending limit** is per job only; there is no daily limit yet (the daily report warns at `REPORT_DAILY_BUDGET_USD`).
 - **Usage totals:** `jobs.usage` counts input tokens including cache tokens; the cost already prices them at
   their own rates.

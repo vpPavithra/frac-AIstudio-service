@@ -140,6 +140,7 @@ code change or deploy is needed, both are read when a review runs:
 |---|---|---|
 | `config/outdated.json` | Outdated laws and programme names (§4.5), with `onlyIfAbsent` / `frontlineOnly` conditions | `OUTDATED_CONFIG_PATH` |
 | `config/review-rules.json` | Acts beyond scope per cadre (§4.4), ladder-shift rules (§4.3), core job areas per cadre (§5) | `REVIEW_RULES_CONFIG_PATH` |
+| `config/state-context/<state>.json` | Verified state schemes, portals, disease priorities and languages, from the clinical team (see its README) | `STATE_CONTEXT_DIR` |
 
 The review fingerprint includes both files, so a stored review is never reused after a rule changes.
 What is built against the spec and rules, and what is still open: `docs/spec/R3_GAP_ANALYSIS.md`.
