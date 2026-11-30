@@ -234,19 +234,32 @@ export const rolesPrompt = (f: Frac, count: number, feedback?: string) =>
  * Step 3b (spec 5.3) for one batch of roles. Earlier activities of a role with the same title are offered as
  * "keep the good ones". The JSON example lists the FRAC's own posting keys so the answer uses them.
  */
-export const activitiesPrompt = (f: Frac, roles: { code: string; title: string }[], count: number, feedback?: string) => {
+/** C4: the per-activity source ref the activities prompt asks for when there are SOURCES to cite. */
+const REF_RULE = ' Also give "ref": the SOURCES ref the activity comes from (e.g. "S3" or "D1"), or "" when none of them states it (then the tier is "Inferred – verify"). Never give a ref that is not on the list.';
+
+export const activitiesPrompt = (f: Frac, roles: { code: string; title: string }[], count: number, feedback?: string, sources = "") => {
   const earlier = roles
     .map((r) => ({ r, acts: f.roles.find((x) => x.title.trim().toLowerCase() === r.title.toLowerCase())?.activities ?? [] }))
     .filter((x) => x.acts.length)
     .map((x) => `${x.r.code}:\n${x.acts.map((a) => `- ${a.text}`).join("\n")}`);
   const keys = f.postings.map((p) => p.key);
   const perPosting = keys.length ? ` give Yes or No for every posting (${keys.join(", ")}),` : "";
-  return [KAUSHAL, briefWithState(f), scope(f), reviewGuard(f), METHOD, `POSTINGS: ${postings(f)}`, CACHE_HERE,
+  return [KAUSHAL, briefWithState(f), scope(f), reviewGuard(f), METHOD, `POSTINGS: ${postings(f)}`, sources, CACHE_HERE,
     `ROLES:\n${roles.map((r) => `${r.code} ${r.title}`).join("\n")}`,
     earlier.length ? `EARLIER ACTIVITIES (keep the good ones):\n${earlier.join("\n")}` : "", revise(feedback),
-    `For each role, write ${count} observable workplace activities with performance verbs. For each activity${perPosting} give the source document and the source tier (JD | Programme guideline | Facility standard | Inferred – verify).`,
-    `${JSON_ONLY}\n{"roles":[{"code":"R1","activities":[{"text":"","postings":{${keys.map((k) => `"${k}":"Yes"`).join(",")}},"source":"","tier":""}]}]}`].filter(Boolean).join("\n\n");
+    `For each role, write ${count} observable workplace activities with performance verbs. For each activity${perPosting} give the source document and the source tier (JD | Programme guideline | Facility standard | Inferred – verify).${sources ? REF_RULE : ""}`,
+    `${JSON_ONLY}\n{"roles":[{"code":"R1","activities":[{"text":"","postings":{${keys.map((k) => `"${k}":"Yes"`).join(",")}},"source":"","tier":""${sources ? ',"ref":""' : ""}}]}]}`].filter(Boolean).join("\n\n");
 };
+
+/**
+ * "Link sources" (C4, 25 Nov 2026): for activities written before source links, which source each one comes from.
+ * Changes nothing but the link: the text, tier and mapping stay as they are.
+ */
+export const linkSourcesPrompt = (f: Frac, sources: string, activities: { code: string; text: string; source: string }[]) =>
+  [KAUSHAL, SOURCE_DATA, brief(f), sources, CACHE_HERE,
+    `ACTIVITIES:\n${activities.map((a) => `${a.code} ${a.text}${a.source ? ` (source given: ${a.source})` : ""}`).join("\n")}`,
+    `For each activity give the ref of the source it comes from (e.g. "S3" or "D1"), using the source already given as the main clue, or "" when none of the SOURCES states it. Never give a ref that is not on the list.`,
+    `${JSON_ONLY}\n{"links":[{"code":"A1","ref":""}]}`].filter(Boolean).join("\n\n");
 
 /**
  * Step 4 (spec 5.4): every activity, plus on revise the existing codes and labels so the model keeps them
@@ -336,16 +349,21 @@ export const fixFindingsPrompt = (f: Frac, findings: FixFindingInput[], maxNew: 
     `POSTINGS: ${postings(f)}`,
     `FINDINGS TO FIX:\n${findings.map((x, i) => `${i + 1}. [${x.check}] ${x.title}\n   ${x.detail}\n   Suggested fix: ${x.fix || "-"}\n   Names: ${x.refs.join(", ") || "-"}`).join("\n")}`,
     `ACTIVITIES THE FINDINGS NAME:\n${activities.map(({ role, a }) => `${a.code} (${role.code} ${role.title}) ${a.text} → ${a.comp || "not mapped"}`).join("\n") || "(none)"}`,
+    // An unused competency names no activity, so the agent needs all of them to choose which to re-link
+    findings.some((x) => x.title.startsWith("Competencies never used"))
+      ? `ALL ACTIVITIES (to re-link one to an unused competency):\n${f.roles.flatMap((r) => r.activities.map((a) => `${a.code} (${r.code}) ${a.text} → ${a.comp || "not mapped"}`)).join("\n")}`
+      : "",
     `COMPETENCIES THE FINDINGS NAME:\n${competencies.map((c) => `${c.code} ${c.label} [${c.type}] (${c.area || "-"}) ${c.description}`).join("\n") || "(none)"}`,
     `ALL COMPETENCY NAMES (do not add a duplicate): ${f.competencies.map((c) => `${c.code} ${c.label}`).join("; ") || "none"}`,
     `Fix each finding by editing the FRAC:
 - activities: rewrite an activity the findings name as one observable workplace action starting with a performance verb (Conduct, Screen, Refer, Maintain…). Keep its meaning and scope; add state context (scheme, portal or programme names) only when the research or the brief states it.
 - competencies: change a named competency's label, description, type (Domain, Functional, Behavioural) or area when a finding asks for it, for example a Domain competency that is really Functional or Behavioural.
 - newCompetencies: for a coverage gap, add a competency (at most ${maxNew} in all) and list the activities it covers with the level the job demands (usually 3 or 4). Level ladders are written afterwards, not here.
+- unused competencies ("Competencies never used"): re-link the one or two activities from ALL ACTIVITIES that this competency fits best, giving "competency" (its code) and "level" (usually 3 or 4) and leaving "text" empty; if no activity fits, skip it with the reason.
 - outdated references ("Outdated reference: …"): replace the old name with the current one the finding gives, in the named activities and in the named competencies' labels and descriptions, keeping the rest of the text (their level ladders are rewritten afterwards).
 - skipped: every finding you cannot fix without inventing facts (a scheme, number, guideline or legal power the research and brief do not state), with a one-line reason the team can act on.
 Use only codes listed above. Change nothing a finding does not ask for. Never invent schemes, numbers or guidelines: skip instead.`,
-    `${JSON_ONLY}\n{"activities":[{"code":"A12","text":""}],"competencies":[{"code":"${competencies[0]?.code ?? "C1"}","label":"","description":"","type":"Functional","area":""}],"newCompetencies":[{"label":"","description":"","type":"Domain","area":"","activities":[{"code":"A16","level":3}]}],"skipped":[{"finding":"title of the finding","reason":""}]}`,
+    `${JSON_ONLY}\n{"activities":[{"code":"A12","text":"","competency":"","level":3}],"competencies":[{"code":"${competencies[0]?.code ?? "C1"}","label":"","description":"","type":"Functional","area":""}],"newCompetencies":[{"label":"","description":"","type":"Domain","area":"","activities":[{"code":"A16","level":3}]}],"skipped":[{"finding":"title of the finding","reason":""}]}`,
   ].filter(Boolean).join("\n\n");
 };
 

@@ -56,10 +56,15 @@ export const activitiesOutput = z.object({
     z.object({
       code: z.string(),
       activities: z.array(
-        z.object({ text: z.string().min(1), postings: z.record(z.string(), z.string()).default({}), source: s(), tier: s() }),
+        z.object({ text: z.string().min(1), postings: z.record(z.string(), z.string()).default({}), source: s(), tier: s(), ref: s() }),
       ),
     }),
   ),
+});
+
+/** "Link sources" (C4): each activity code with the ref of the source it comes from ("" when none fits). */
+export const linkSourcesOutput = z.object({
+  links: z.array(z.object({ code: z.string(), ref: s() })).default([]),
 });
 
 /** Step 4: competencies plus the activity -> competency@level mapping (`l` is 1-5; numeric strings are coerced). */
@@ -93,7 +98,8 @@ export const rolesVerifyOutput = z.object({
 
 /** "Fix all findings" on the expert check (Nov 2026): edits that fix the content findings, and what was skipped. */
 export const fixFindingsOutput = z.object({
-  activities: z.array(z.object({ code: z.string(), text: z.string().min(1) })).default([]),
+  /** A rewrite (`text`) and/or a re-link to an existing competency (`competency` + `level`), e.g. for an unused competency. */
+  activities: z.array(z.object({ code: z.string(), text: s(), competency: s(), level: z.coerce.number().int().min(1).max(5).optional() })).default([]),
   competencies: z.array(z.object({
     code: z.string(),
     label: s(),

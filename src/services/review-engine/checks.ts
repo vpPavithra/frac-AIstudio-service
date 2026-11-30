@@ -135,9 +135,13 @@ function pct(part: number, whole: number): string {
 
 const clip = (s: string, max = QUOTE_MAX) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-/** A rule-based finding (source "computed"); refs are de-duplicated and capped at twice MAX_LISTED. */
+/**
+ * A rule-based finding. `refs` keeps EVERY code the rule hit (25 Nov 2026): Fix all repairs exactly the codes in
+ * `refs`, so a cap here (it was 24) left the rest unfixed and the same finding came back. The detail text still
+ * lists only the first MAX_LISTED (list()).
+ */
 function finding(check: CheckKey, sev: Severity, title: string, detail: string, refs: string[], fix: string): Finding {
-  return { check, sev, title, detail, refs: [...new Set(refs)].slice(0, MAX_LISTED * 2), fix, source: "computed" };
+  return { check, sev, title, detail, refs: [...new Set(refs)], fix, source: "computed" };
 }
 
 function allActivities(model: ReviewModel): ModelActivity[] {

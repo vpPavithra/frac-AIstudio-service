@@ -49,12 +49,24 @@ export interface FracResearch {
   origin?: { documents: ResearchField[]; agent: ResearchField[] };
 }
 
+/**
+ * Where an activity comes from (C4, 25 Nov 2026): a copy of a research source's title and link, or the name of the
+ * team's uploaded document, so the clinical reviewer can open it. Absent when the activity is inferred or older.
+ */
+export interface FracActivityLink {
+  kind: "source" | "document";
+  title: string;
+  url?: string;
+}
+
 export interface FracActivity {
   code: string;
   text: string;
   postings: Record<string, string>;
   source: string;
   tier: string;
+  /** The source this activity was linked to (services/ai/source-refs.ts). */
+  link?: FracActivityLink;
   /** "ANM3@L3"; imported FRACs can hold several refs, e.g. "C1@L3, C2" */
   comp: string;
 }
@@ -146,6 +158,8 @@ export interface Frac {
   rolesCheck?: FracRolesCheck;
   /** The last "Fix all findings" run on the expert check: how many findings it handled and what the agent skipped. */
   lastFix?: FracLastFix;
+  /** The rows the last Fix all changed, each to accept or undo. */
+  lastChanges?: FracChangeSet;
   /** The last run with feedback or instructions: what the feedback agent changed and what it could not. */
   lastFeedback?: FracFeedbackResult;
   /**
@@ -172,6 +186,30 @@ export interface FracRolesCheck {
   at: string;
   summary: string;
   findings: FracRoleFinding[];
+}
+
+/**
+ * One row Fix all changed (services/fix-changes.ts, 25 Nov 2026): an activity's text or mapping, a competency's
+ * fields, or a competency's ladder. `before` / `after` hold only that row's fields (null on the side where the row
+ * did not exist). The team accepts it (reviewed) or undoes it (the row goes back to `before`).
+ */
+export interface FracChange {
+  /** "<kind>:<code>", e.g. "activity:A12". */
+  id: string;
+  kind: "activity" | "competency" | "ladder";
+  code: string;
+  change: "added" | "changed" | "removed";
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  status: "open" | "accepted" | "undone";
+}
+
+/** What the last Fix all (or Fix on one finding) changed, row by row. Replaced by the next one. */
+export interface FracChangeSet {
+  at: string;
+  /** The job's label, e.g. "Fix all findings" or "Fix: Outdated reference: TT". */
+  label: string;
+  items: FracChange[];
 }
 
 /** What the last "Fix all findings" did (FracService.startFixAll). `fixed` counts findings it acted on. */

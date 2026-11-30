@@ -32,6 +32,26 @@ describe("scope (§4.4)", () => {
     expect(scopeHits.map((h) => [h.code, h.level, h.rule])).toEqual([["C1", 4, "complications"], ["C1", 4, "prescribing"]]);
   });
 
+  it("does not read the MO prescribing as the worker prescribing, but still flags the worker prescribing", () => {
+    const c = comp("C1", "Domain");
+    c.levels[2] = { label: "Supports treatment adherence", desc: "Follows up referred persons, supports adherence to the treatment the MO prescribes, and records it." };
+    expect(byTitle(anm(model({ competencies: [c] })).findings, "Beyond ANM scope: Prescribing")).toBeUndefined();
+    c.levels[2].desc = "Prescribes antibiotics for common infections.";
+    expect(byTitle(anm(model({ competencies: [c] })).findings, "Beyond ANM scope: Prescribing")?.sev).toBe("B");
+  });
+
+  it("keeps every competency it hit in refs (Fix all repairs exactly those), while the detail lists the first 12", () => {
+    const competencies = Array.from({ length: 30 }, (_, i) => {
+      const c = comp(`C${i + 1}`, "Domain");
+      c.levels[3] = { label: "Manages complications of labour", desc: "Manages obstetric complications" };
+      return c;
+    });
+    const complications = byTitle(anm(model({ competencies })).findings, "Beyond ANM scope: Managing complications");
+    expect(complications?.refs).toHaveLength(30);
+    expect(complications?.refs.at(-1)).toBe("C30");
+    expect(complications?.detail).toContain("and 18 more");
+  });
+
   it("does not read a previous caesarean in a risk-factor list as an operative procedure, but still flags performing one", () => {
     const c = comp("C1", "Domain");
     c.levels[0].desc = "Name the common high-risk conditions (severe anaemia, hypertension, previous caesarean, multiple pregnancy) from the RCH list.";

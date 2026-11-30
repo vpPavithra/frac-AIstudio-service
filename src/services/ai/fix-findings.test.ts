@@ -59,6 +59,20 @@ describe("fixAllNotReady", () => {
   });
 });
 
+describe("applyFixEdits: re-linking to an existing competency", () => {
+  it("maps an activity to an unused competency at the given level, and ignores codes that do not exist", () => {
+    const out = applyFixEdits(frac(), edits({ activities: [
+      { code: "A2", text: "", competency: "anm3", level: 4 },
+      { code: "A9", text: "", competency: "ANM3", level: 3 },
+      { code: "A1", text: "", competency: "ANM99", level: 3 },
+    ] }));
+    const acts = out.roles?.flatMap((r) => r.activities) ?? [];
+    expect(acts.find((a) => a.code === "A2")?.comp).toBe("ANM3@L4");
+    expect(acts.find((a) => a.code === "A1")?.comp).toBe("ANM1@L3");
+    expect(out.counts.activities).toBe(1);
+  });
+});
+
 describe("applyFixEdits", () => {
   it("rewrites existing activities and competencies only", () => {
     const out = applyFixEdits(frac(), edits({

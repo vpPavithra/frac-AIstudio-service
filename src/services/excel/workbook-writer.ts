@@ -119,7 +119,9 @@ export async function buildFracWorkbook(frac: Frac, methodParagraph: string): Pr
 
   const fracSheet = workbook.addWorksheet("FRAC");
   const postingHeaders = frac.postings.map((posting, index) => `P${index + 1}: ${posting.label}`);
-  const fracHeaders = ["Role", "Activity", ...postingHeaders, "Tentative Competency Label", "Source", "Source tier"];
+  // "Source link" (C4): the linked source's address, or the uploaded document's name. Ignored by the roles import
+  // (any header with "source" is not a posting column), so a download still re-imports.
+  const fracHeaders = ["Role", "Activity", ...postingHeaders, "Tentative Competency Label", "Source", "Source tier", "Source link"];
   fracSheet.addRow(fracHeaders);
   const roleRowNumbers: number[] = [];
 
@@ -130,6 +132,7 @@ export async function buildFracWorkbook(frac: Frac, methodParagraph: string): Pr
       ...frac.postings.map(() => ""),
       uniqueRoleCompetencyCodes(frac, role.activities),
       role.source,
+      "",
       "",
     ]);
     roleRowNumbers.push(roleRow.number);
@@ -142,6 +145,7 @@ export async function buildFracWorkbook(frac: Frac, methodParagraph: string): Pr
         activity.comp,
         activity.source,
         activity.tier,
+        activity.link ? (activity.link.url ?? activity.link.title) : "",
       ]);
     }
   }

@@ -236,6 +236,33 @@ over, and is skipped when the agent replaced that step's own section. The result
 - **Body:** none. `versionId` must be a positive whole number (`400` otherwise).
 - **Answer:** `{ "frac": { …restored FRAC… } }`.
 
+### Source links (25 Nov 2026)
+
+Each activity can carry `link: { kind: "source" | "document", title, url? }`: the research source or the team's uploaded
+job description it comes from. Activities are linked as the roles step writes them (the prompt lists the sources as
+`S1…` and documents as `D1…`; a ref not on the list is dropped).
+
+- **`POST /v1/fracs/:id/link-sources`** → `202 { jobId }`. Links an existing FRAC's activities (job kind
+  `link-sources`, default tier, 40 activities a call). Saves "Before linking sources" and "Sources linked"
+  versions; sets `link`, and fills an EMPTY `tier` with the linked research source's tier (JD, Programme
+  guideline, Facility standard, Inferred – verify), or JD for the team's uploaded job description; text, mapping and any tier already set are never changed. `409 STEP_NOT_READY` with no activities, or no
+  research sources and no uploaded job description; `409 JOB_RUNNING`.
+
+### What Fix all changed: accept or undo one row (25 Nov 2026)
+
+Fix all (and Fix on one finding) records every row it changed on `frac.lastChanges`
+(`{ at, label, items: [{ id, kind, code, change, before, after, status }] }`): activities by code (text or mapping),
+competencies by code (fields; `added` carries its ladder), and ladders by code. `status` is `open`, `accepted` or
+`undone`. The next Fix all replaces the list.
+
+- **`POST /v1/fracs/:id/changes/:changeId/undo`** (e.g. `activity:A12`) → `{ frac }`. Puts that row back as it was
+  before the fix, after saving a version "Before undoing: activity A12". Undoing an added competency removes it and its
+  ladder and leaves the activities mapped to it unmapped (`rolesDirty`). Marks the expert check out of date.
+  `404` unknown change · `409 CHANGE_EDITED` the row was edited after the fix · `409 CHANGE_DECIDED` already accepted
+  or undone · `409 JOB_RUNNING`.
+- **`POST /v1/fracs/:id/changes/accept`**, body `{ "ids"?: string[] }` → `{ frac }`. Marks the open changes (all, or
+  `ids`) as reviewed. Content is not changed.
+
 ### 15. `POST /v1/frac-reviews` — upload a workbook for review (Reviewer)
 
 - **When:** the Reviewer tab's upload.

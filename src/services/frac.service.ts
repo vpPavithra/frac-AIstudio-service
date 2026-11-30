@@ -5,7 +5,7 @@
 // saved FRAC, logs it and snapshots a version. Called by controllers/frac.controller.ts; wired in server.ts.
 import { randomUUID } from "node:crypto";
 import { fracToModel } from "./review-engine/convert.ts";
-import type { Frac, FracRole, FracSeed, FracVersion, QuickCheck, QuickCheckTab } from "../models/frac.model.ts";
+import type { Frac, FracChange, FracRole, FracSeed, FracVersion, QuickCheck, QuickCheckTab } from "../models/frac.model.ts";
 import type { CheckKey, Finding, Report } from "../models/report.model.ts";
 import { normalizeCode } from "./review-engine/refs.ts";
 import { buildFracWorkbook, fracWorkbookFilename } from "./excel/workbook-writer.ts";
@@ -24,6 +24,8 @@ import { rolesVerifyNotReady, verifyRoles } from "./ai/roles-verify.ts";
 import { fixAllNotReady, fixContentFindings, groupFindings } from "./ai/fix-findings.ts";
 import { outdatedTitle, replaceable, replaceOutdated } from "./outdated-fix.ts";
 import type { StepContext } from "./ai/step-context.ts";
+import { applyUndo, diffFix, undoBlocked } from "./fix-changes.ts";
+import { linkSourcesNotReady, runLinkSources } from "./ai/link-sources.ts";
 import { runFeedbackAgent, type FeedbackOutcome } from "./ai/feedback-agent.ts";
 import { type ReviewService, worstSeverity } from "./review.service.ts";
 import { markChecked, stampChanges } from "./step-changes.ts";
@@ -402,6 +404,30 @@ export class FracService {
   }
 
   /**
+   * "Link sources" (C4, 25 Nov 2026): links existing activities to the research source or uploaded job description
+   * each comes from. A version is saved first; links are set and empty source tiers filled, nothing else. 409 STEP_NOT_READY with no activities or nothing
+   * to cite; 409 JOB_RUNNING while another job runs.
+   */
+  async startLinkSources(ownerId: string, id: string) {
+    const frac = await this.get(ownerId, id);
+    const documents = await this.repos.documents.listForFrac(id);
+    const reason = linkSourcesNotReady(frac, documents);
+    if (reason) throw conflict("STEP_NOT_READY", reason);
+    return this.runner.startExclusive({ ownerId, kind: "link-sources", targetId: id, msg: JOB_MESSAGES.linkSources(0) }, async (progress, recordUsage) => {
+      const save = async (update: (latest: Frac) => Partial<Frac>) => {
+        const latest = await this.get(ownerId, id);
+        const at = new Date().toISOString();
+        const next = { ...latest, ...update(latest), updatedAt: at };
+        await this.repos.fracs.update(next);
+        return next;
+      };
+      await this.repos.fracs.snapshot(frac, "Before linking sources");
+      await runLinkSources({ frac, provider: this.provider, progress, recordUsage, save }, documents);
+      await this.repos.fracs.snapshot(await this.get(ownerId, id), "Sources linked");
+    });
+  }
+
+  /**
    * "Check roles against the job description" on the Roles tab: the agent checks the roles and activities against the job description
    * and the research (ai/roles-verify.ts). Saves frac.rolesCheck and a snapshot; roles and changedAt are left alone.
    * Throws 409 STEP_NOT_READY before any job starts when there are no activities, or neither research nor a JD.
@@ -461,7 +487,9 @@ export class FracService {
       const codes = [...new Set([...groups.ladders.flatMap(named), ...content.newCodes])];
       if (codes.length) {
         const feedback = [
-          ...groups.ladders.map((f) => `${named(f).join(", ")}: ${f.title}.${f.fix ? ` ${f.fix}` : ""}`),
+          // The detail names the exact sentence and level, and what to write instead (25 Nov 2026: without it the ladder
+          // writer kept the same wording and the finding came back)
+          ...groups.ladders.map((f) => `${named(f).join(", ")}: ${f.title}.${f.detail ? ` ${f.detail.slice(0, 600)}` : ""}${f.fix ? ` Fix: ${f.fix}` : ""}`),
           ...(content.newCodes.length ? [`${content.newCodes.join(", ")}: new competencies; write their ladders from the activities that use them.`] : []),
         ].join("\n").slice(0, 5000);
         await runLadders({ ...ctx, frac: current, codes, feedback });
@@ -469,6 +497,8 @@ export class FracService {
 
       const fixedFrac = await save((latest) => ({ reviewStale: !!latest.review }));
       await this.repos.fracs.snapshot(fixedFrac, label);
+      // Row by row, what this fix changed, for the team to accept or undo (25 Nov 2026)
+      const changes = diffFix(frac, fixedFrac);
 
       // 3. The expert check again, in the same job, so the team sees what is left without a second click. A finding
       //    counts as fixed when the new check no longer raises it.
@@ -483,6 +513,7 @@ export class FracService {
           at: new Date().toISOString(), total, fixed: handled.filter((f) => !still.has(f.title)).length, skipped: content.skipped,
           changes: { ...content.counts, ladders: codes.length },
         },
+        lastChanges: { at: new Date().toISOString(), label, items: changes },
         updatedAt: new Date().toISOString(),
       });
     });
@@ -545,6 +576,46 @@ export class FracService {
     const next = stampChanges(frac, { ...replacedFrac, reviewStale: frac.review ? true : frac.reviewStale, updatedAt: at }, at);
     await this.repos.fracs.update(next);
     return { frac: next, replaced };
+  }
+
+  /**
+   * Undoes one row Fix all changed (25 Nov 2026): back to how it was before the fix, after a snapshot so the undo can
+   * itself be undone from History. 409 CHANGE_EDITED when the team edited the row since; 409 CHANGE_DECIDED when it
+   * was already accepted or undone; 409 JOB_RUNNING while a step runs.
+   */
+  async undoChange(ownerId: string, id: string, changeId: string): Promise<Frac> {
+    const frac = await this.get(ownerId, id);
+    const active = await this.repos.jobs.activeFor(id);
+    if (active) throw conflict("JOB_RUNNING", "A step is running on this FRAC. Wait for it to finish, then undo.");
+    const change = frac.lastChanges?.items.find((c) => c.id === changeId);
+    if (!change) throw notFound("Change");
+    if (change.status !== "open") throw conflict("CHANGE_DECIDED", `This change was already ${change.status}.`);
+    const blocked = undoBlocked(frac, change);
+    if (blocked) throw conflict("CHANGE_EDITED", blocked);
+    await this.repos.fracs.snapshot(frac, `Before undoing: ${change.kind} ${change.code}`);
+    const at = new Date().toISOString();
+    // Undoing an added competency takes its ladder with it, so that row is settled too
+    const settled = (c: FracChange) => c.id === changeId || (change.kind === "competency" && change.change === "added" && c.kind === "ladder" && c.code === change.code);
+    const items = frac.lastChanges!.items.map((c): FracChange => (settled(c) && c.status === "open" ? { ...c, status: "undone" } : c));
+    const next = stampChanges(frac, {
+      ...frac, ...applyUndo(frac, change),
+      lastChanges: { ...frac.lastChanges!, items },
+      reviewStale: frac.review ? true : frac.reviewStale,
+      updatedAt: at,
+    }, at);
+    await this.repos.fracs.update(next);
+    return next;
+  }
+
+  /** Marks Fix all's changes as reviewed: the open ones in `ids`, or all of them. Content stays as it is. */
+  async acceptChanges(ownerId: string, id: string, ids?: string[]): Promise<Frac> {
+    const frac = await this.get(ownerId, id);
+    if (!frac.lastChanges) return frac;
+    const wanted = ids?.length ? new Set(ids) : null;
+    const items = frac.lastChanges.items.map((c): FracChange => (c.status === "open" && (!wanted || wanted.has(c.id)) ? { ...c, status: "accepted" } : c));
+    const next = { ...frac, lastChanges: { ...frac.lastChanges, items }, updatedAt: new Date().toISOString() };
+    await this.repos.fracs.update(next);
+    return next;
   }
 
   /** Rolls back to a snapshot, after snapshotting the current state so the restore is undoable. */

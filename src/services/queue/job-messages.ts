@@ -22,6 +22,7 @@ export const JOB_MESSAGES = {
   ladders: (n: number) => `The agent is writing level ladders for ${n} competencies…`,
   verifyRoles: "The agent is checking the roles and activities against your documents and the research…",
   fixAll: "Fixing the expert check findings…",
+  linkSources: (n: number) => `The agent is linking ${n} activities to the sources they come from…`,
   fixContent: (n: number) => `The agent is fixing ${n} ${n === 1 ? "finding" : "findings"} in the activities and competencies…`,
   check: "Running the expert check (rule-based checks, then the agent's checklist)…",
   review: "Reviewing — rule-based checks, then the agent's checklist…",

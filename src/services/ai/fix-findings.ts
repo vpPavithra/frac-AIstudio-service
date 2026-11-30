@@ -84,6 +84,12 @@ export function applyFixEdits(frac: Frac, edits: FixEdits, maxNew = FIX_ALL.maxN
     .slice(0, maxNew);
   const codes = nextCodes(frac, added.length);
   const link = new Map<string, string>();
+  // Re-links to a competency that exists (e.g. "Competencies never used"); a new competency's links below win
+  const known = new Map(frac.competencies.map((c) => [normalizeCode(c.code), c.code]));
+  for (const e of edits.activities) {
+    const target = e.competency ? known.get(normalizeCode(e.competency)) : undefined;
+    if (target && existing.has(normalizeCode(e.code))) link.set(normalizeCode(e.code), `${target}@L${e.level ?? 3}`);
+  }
   added.forEach((c, i) => c.activities.forEach((a) => link.set(normalizeCode(a.code), `${codes[i]}@L${a.level}`)));
 
   let changes = 0;
@@ -96,7 +102,7 @@ export function applyFixEdits(frac: Frac, edits: FixEdits, maxNew = FIX_ALL.maxN
       const comp = link.get(key);
       if (!text && !comp) return a;
       changes += 1;
-      if (text && text !== a.text) counts.activities += 1;
+      if ((text && text !== a.text) || (comp && comp !== a.comp)) counts.activities += 1;
       return { ...a, ...(text ? { text } : {}), ...(comp ? { comp } : {}) };
     }),
   }));

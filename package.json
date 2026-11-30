@@ -26,6 +26,7 @@
     "migrate": "node --loader ts-node/esm src/migrate.ts",
     "config:check": "node --loader ts-node/esm tools/ops/check-config.ts",
     "ai:check": "node --loader ts-node/esm tools/ops/ai-check.ts",
+    "compare:models": "node --loader ts-node/esm tools/ops/compare-models.ts",
     "ai:report": "node --loader ts-node/esm tools/reports/run-ai-report.ts",
     "ai:report:daily": "node --loader ts-node/esm tools/reports/run-ai-report.ts --daily",
     "ai:report:run": "node --loader ts-node/esm tools/reports/run-ai-report.ts --run",

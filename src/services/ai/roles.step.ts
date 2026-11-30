@@ -11,6 +11,7 @@ import { activitiesOutput, rolesOutput } from "./schemas.ts";
 import { BATCH, SIZE_TARGETS } from "./sizes.ts";
 import { callModel, type StepContext } from "./step-context.ts";
 import { mapToSheet } from "./competencies.step.ts";
+import { sourceRefs } from "./source-refs.ts";
 
 /** Source label for activities the team typed in; kept across a revise (spec 5.3 "keep what the team edited"). */
 export const ADDED_BY_TEAM = "Added by team";
@@ -33,6 +34,8 @@ type SizeTarget = (typeof SIZE_TARGETS)[keyof typeof SIZE_TARGETS];
 /** 3b: activities for `roles` (default tier, BATCH.size roles per call, BATCH.parallel at once), as FracActivity rows without codes. */
 async function writeActivities(ctx: StepContext, roles: { code: string; title: string }[], target: SizeTarget) {
   const { frac, feedback } = ctx;
+  // C4: the sources an activity can cite (research sources, the team's job descriptions), resolved back to links below
+  const refs = sourceRefs(frac, ctx.documents);
   // No postings is allowed (the brief named none); activities then have no Yes/No values until the team adds some
   const postings = frac.postings.map((p) => p.key);
   await ctx.progress(JOB_MESSAGES.activities(roles.length), 0, roles.length);
@@ -41,8 +44,8 @@ async function writeActivities(ctx: StepContext, roles: { code: string; title: s
     BATCH.size,
     BATCH.parallel,
     async (batch, started) => {
-      const out = await callModel(ctx, "activities", "default", activitiesPrompt(frac, batch, target.acts, feedback),
-        { cadre: frac.cadre, roles: batch, postings, count: target.acts, feedback }, activitiesOutput, { onStarted: started });
+      const out = await callModel(ctx, "activities", "default", activitiesPrompt(frac, batch, target.acts, feedback, refs.block),
+        { cadre: frac.cadre, roles: batch, postings, count: target.acts, feedback, refs: refs.any }, activitiesOutput, { onStarted: started });
       // Matched by role code; a role the model skipped gets no activities rather than failing the step
       return batch.map((role) => ({ role, activities: out.roles.find((r) => r.code === role.code)?.activities ?? [] }));
     },
@@ -51,7 +54,10 @@ async function writeActivities(ctx: StepContext, roles: { code: string; title: s
   );
   return new Map(written.map(({ role, activities }) => [
     role.code,
-    activities.map((a): FracActivity => ({ code: "", text: a.text.trim(), postings: a.postings, source: a.source, tier: a.tier, comp: "" })),
+    activities.map((a): FracActivity => {
+      const link = refs.resolve(a.ref);
+      return { code: "", text: a.text.trim(), postings: a.postings, source: a.source, tier: a.tier, comp: "", ...(link ? { link } : {}) };
+    }),
   ]));
 }
 

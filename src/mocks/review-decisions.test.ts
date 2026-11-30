@@ -590,14 +590,57 @@ describe("review decisions on the mock provider", () => {
     expect(frac.review.findings.some((f: { title: string }) => f.title === "Outdated reference: VHND / Village Health and Nutrition Day")).toBe(false);
     expect(frac.lastFix).toMatchObject({ total: 5, skipped: [{ finding: "Does not reflect Uttar Pradesh" }] });
     expect(frac.lastFix.fixed).toBeGreaterThanOrEqual(1);
-    // What changed: VHND swapped and A-structure rewritten (2 activities), one competency added, ladders for the
-    // bloom finding's competency and the new one
-    expect(frac.lastFix.changes).toEqual({ activities: 2, competencies: 0, added: 1, ladders: 2 });
-    expect(frac.lastFix.at > frac.review.at).toBe(true);
+    // What changed: VHND swapped and A-structure rewritten, A3 mapped to the new competency (3 activities), one
+    // competency added, ladders for the bloom finding's competency and the new one
+    expect(frac.lastFix.changes).toEqual({ activities: 3, competencies: 0, added: 1, ladders: 2 });
+    // Can land in the same millisecond as the check on a fast run
+    expect(frac.lastFix.at >= frac.review.at).toBe(true);
 
     const versions = await request(ctx.app).get(`/v1/fracs/${id}/versions`).set(OWNER).expect(200);
     const reasons = versions.body.versions.map((v: { reason: string }) => v.reason);
     expect(reasons.slice(0, 3)).toEqual(["Expert check", "Fix all findings", "Before Fix all findings"]);
+
+    // What Fix all changed, row by row: the 2 activities, the added competency, the rewritten ladders (25 Nov 2026)
+    const items = frac.lastChanges.items as { id: string; kind: string; change: string; status: string; before: { text?: string } }[];
+    expect(frac.lastChanges.label).toBe("Fix all findings");
+    // A1 and A2 rewritten, A3 mapped to the new competency
+    expect(items.filter((c) => c.kind === "activity").map((c) => c.id).sort()).toEqual([`activity:${a1.code}`, `activity:${a2.code}`, `activity:${a3.code}`].sort());
+    expect(items.find((c) => c.kind === "competency")).toMatchObject({ id: `competency:${added.code}`, change: "added", status: "open" });
+    expect(items.every((c) => c.status === "open")).toBe(true);
+
+    // Undo one activity: its text goes back, a version is saved first, the check shows out of date
+    const undone = await request(ctx.app).post(`/v1/fracs/${id}/changes/activity:${a1.code}/undo`).set(OWNER).expect(200);
+    const undoneActs = undone.body.frac.roles.flatMap((r: { activities: { code: string; text: string }[] }) => r.activities);
+    expect(undoneActs.find((a: { code: string }) => a.code === a1.code).text).toBe("Mobilise mothers for the VHND");
+    expect(undone.body.frac.reviewStale).toBe(true);
+    expect(undone.body.frac.lastChanges.items.find((c: { id: string }) => c.id === `activity:${a1.code}`).status).toBe("undone");
+    const afterUndo = await request(ctx.app).get(`/v1/fracs/${id}/versions`).set(OWNER).expect(200);
+    expect(afterUndo.body.versions[0].reason).toBe(`Before undoing: activity ${a1.code}`);
+    const again409 = await request(ctx.app).post(`/v1/fracs/${id}/changes/activity:${a1.code}/undo`).set(OWNER).expect(409);
+    expect(again409.body.error.code).toBe("CHANGE_DECIDED");
+
+    // A row the team edited after the fix cannot be undone here
+    const edited = await ctx.repos.fracs.get(id);
+    if (!edited) throw new Error("FRAC not saved");
+    edited.roles.flatMap((r) => r.activities).find((a) => a.code === a2.code)!.text = "Hand-edited by the team";
+    await ctx.repos.fracs.update(edited);
+    const conflict = await request(ctx.app).post(`/v1/fracs/${id}/changes/activity:${a2.code}/undo`).set(OWNER).expect(409);
+    expect(conflict.body.error.code).toBe("CHANGE_EDITED");
+
+    // Undo the added competency: it goes with its ladder, and the activity mapped to it is left unmapped
+    const dropped = await request(ctx.app).post(`/v1/fracs/${id}/changes/competency:${added.code}/undo`).set(OWNER).expect(200);
+    expect(dropped.body.frac.competencies.some((c: { code: string }) => c.code === added.code)).toBe(false);
+    const droppedActs = dropped.body.frac.roles.flatMap((r: { activities: { code: string; comp: string }[] }) => r.activities);
+    expect(droppedActs.find((a: { code: string }) => a.code === a3.code).comp).toBe("");
+    expect(dropped.body.frac.rolesDirty).toBe(true);
+    const ladderItem = dropped.body.frac.lastChanges.items.find((c: { id: string }) => c.id === `ladder:${added.code}`);
+    if (ladderItem) expect(ladderItem.status).toBe("undone");
+
+    // Accept all: every open change is marked reviewed, content unchanged
+    const accepted = await request(ctx.app).post(`/v1/fracs/${id}/changes/accept`).set(OWNER).send({}).expect(200);
+    expect(accepted.body.frac.lastChanges.items.some((c: { status: string }) => c.status === "open")).toBe(false);
+    await request(ctx.app).post(`/v1/fracs/${id}/changes/nope/undo`).set(OWNER).expect(404);
+    await request(ctx.app).post(`/v1/fracs/${id}/changes/accept`).set(OTHER).send({}).expect(404);
     await request(ctx.app).post(`/v1/fracs/${id}/fixes/all`).set(OTHER).expect(404);
 
     // One finding's "Fix": only that finding goes to the agent, no ladders run for it, then the check re-runs
@@ -620,6 +663,81 @@ describe("review decisions on the mock provider", () => {
     // The re-run check replaced the injected findings, so that title is gone and the button would be refused
     await request(ctx.app).post(`/v1/fracs/${id}/fixes/all`).set(OWNER).send({ titles: ["Activities read as syllabus outcomes"] }).expect(409);
     await request(ctx.app).post(`/v1/fracs/${id}/fixes/all`).set(OWNER).send({ titles: ["No such finding"] }).expect(409);
+  });
+
+  it("links activities to their sources as they are written, and 'Link sources' links an older FRAC's (C4)", async () => {
+    const ctx = setup();
+    const id = await create(ctx, { cadre: "ANM", state: "Bihar", size: "compact" });
+    await request(ctx.app).post(`/v1/fracs/${id}/link-sources`).set(OWNER).expect(409);
+    for (const name of ["research", "competencies", "roles"]) await step(ctx, id, name);
+    let frac = await getFrac(ctx, id);
+    const firstSource = frac.research.sources[0];
+    const acts = () => frac.roles.flatMap((r: { activities: { code: string; text: string; tier: string; comp: string; link?: unknown }[] }) => r.activities);
+    expect(acts().length).toBeGreaterThan(0);
+    expect(acts().every((a: { link?: { title: string } }) => a.link?.title === firstSource.title)).toBe(true);
+
+    // An older FRAC: drop the links, then link them again; text, tier and mapping stay as they were
+    const saved = await ctx.repos.fracs.get(id);
+    if (!saved) throw new Error("FRAC not saved");
+    saved.roles.forEach((r) => r.activities.forEach((a) => delete a.link));
+    // One activity with no tier (as from a dictionary without a tier column): Link sources fills it from the source
+    const untiered = saved.roles[0].activities[0];
+    untiered.tier = "";
+    await ctx.repos.fracs.update(saved);
+    frac = await getFrac(ctx, id);
+    const before = acts().map((a: { code: string; text: string; tier: string; comp: string }) => `${a.code}|${a.text}|${a.code === untiered.code ? "" : a.tier}|${a.comp}`);
+    const started = await request(ctx.app).post(`/v1/fracs/${id}/link-sources`).set(OWNER).expect(202);
+    await ctx.runner.idle();
+    expect((await request(ctx.app).get(`/v1/jobs/${started.body.jobId}`).set(OWNER)).body).toMatchObject({ status: "done", kind: "link-sources" });
+    frac = await getFrac(ctx, id);
+    expect(acts().map((a: { code: string; text: string; tier: string; comp: string }) => `${a.code}|${a.text}|${a.code === untiered.code ? "" : a.tier}|${a.comp}`)).toEqual(before);
+    const filled = acts().find((a: { code: string }) => a.code === untiered.code);
+    expect(filled.tier).not.toBe("");
+    expect(acts().every((a: { link?: { title: string } }) => a.link?.title === firstSource.title)).toBe(true);
+    const versions = await request(ctx.app).get(`/v1/fracs/${id}/versions`).set(OWNER).expect(200);
+    expect(versions.body.versions.slice(0, 2).map((v: { reason: string }) => v.reason)).toEqual(["Sources linked", "Before linking sources"]);
+
+    // The download carries the link and still re-imports as a Roles sheet with the same postings
+    const file = await download(ctx, `/v1/fracs/${id}/export.xlsx`);
+    const rows = (await readWorkbook(file))[0].rows;
+    expect(rows[0].at(-1)).toBe("Source link");
+    const other = await create(ctx, { cadre: "ANM", state: "Bihar", size: "compact" });
+    const imported = await upload(ctx, other, "roles", file, "roles.xlsx").expect(201);
+    expect(imported.body.frac.postings.map((p: { label: string }) => p.label)).toEqual(frac.postings.map((p: { label: string }) => p.label));
+  });
+
+  it("Fix on one finding rewrites only that finding's competencies; Fix all rewrites every finding's", async () => {
+    const ctx = setup();
+    const id = await create(ctx, { cadre: "ANM", state: "Bihar", size: "compact" });
+    for (const name of ["research", "competencies", "roles", "ladders"]) await step(ctx, id, name);
+    const saved = await ctx.repos.fracs.get(id);
+    if (!saved) throw new Error("FRAC not saved");
+    const [c1, c2, c3] = saved.competencies.map((c) => c.code);
+    const finding = (title: string, refs: string[]) => ({ check: "ladder", sev: "B", title, detail: `${title}: L3 includes supervising others.`, refs, fix: "Rewrite the level.", source: "computed" });
+    const review = { at: "2026-11-25T00:00:00.000Z", findings: [finding("Ladder problem A", [c1, c2]), finding("Ladder problem B", [c3])] } as never;
+    saved.review = review;
+    await ctx.repos.fracs.update(saved);
+    const ladderCodes = (from: number) => ctx.calls.slice(from).filter((c) => c.task === "ladders")
+      .flatMap((c) => (c.input as { competencies: { code: string }[] }).competencies.map((x) => x.code)).sort();
+
+    // One finding: only its two competencies get new ladders
+    let from = ctx.calls.length;
+    await request(ctx.app).post(`/v1/fracs/${id}/fixes/all`).set(OWNER).send({ titles: ["Ladder problem A"] }).expect(202);
+    await ctx.runner.idle();
+    expect(ladderCodes(from)).toEqual([c1, c2].sort());
+    // The ladder writer gets the finding's detail (the exact problem), not just its title
+    const ladderCall = ctx.calls.slice(from).find((c) => c.task === "ladders");
+    expect((ladderCall?.input as { feedback: string }).feedback).toContain("L3 includes supervising others.");
+
+    // Fix all: every finding's competencies
+    const again = await ctx.repos.fracs.get(id);
+    if (!again) throw new Error("FRAC not saved");
+    again.review = review;
+    await ctx.repos.fracs.update(again);
+    from = ctx.calls.length;
+    await request(ctx.app).post(`/v1/fracs/${id}/fixes/all`).set(OWNER).send({}).expect(202);
+    await ctx.runner.idle();
+    expect(ladderCodes(from)).toEqual([c1, c2, c3].sort());
   });
 
   it("deletes a FRAC with its versions and documents, keeps its expert-check review, and refuses while a step runs", async () => {

@@ -64,7 +64,7 @@
         "act": "Prescribing",
         "pattern": "\\bprescrib(es|ing)\\b",
         "flags": "i",
-        "allow": "\\b(not|no|never|without|nor|avoid\\w*)\\b[^.;\\n]{0,50}\\bprescrib|\\b(drift\\w*|stray\\w*)\\s+(in)?to\\b[^.;\\n]{0,40}\\bprescrib",
+        "allow": "\\b(not|no|never|without|nor|avoid\\w*)\\b[^.;\\n]{0,50}\\bprescrib|\\b(drift\\w*|stray\\w*)\\s+(in)?to\\b[^.;\\n]{0,40}\\bprescrib|\\b(MOs?|medical officers?|doctors?|physicians?|specialists?)\\b[^.;\\n]{0,30}\\bprescrib",
         "sev": "B",
         "instead": "Dispense per protocol or MO prescription"
       },
@@ -109,7 +109,7 @@
         "act": "Prescribing",
         "pattern": "\\bprescrib(es|ing)\\b",
         "flags": "i",
-        "allow": "\\b(not|no|never|without|nor|avoid\\w*)\\b[^.;\\n]{0,50}\\bprescrib|\\b(drift\\w*|stray\\w*)\\s+(in)?to\\b[^.;\\n]{0,40}\\bprescrib",
+        "allow": "\\b(not|no|never|without|nor|avoid\\w*)\\b[^.;\\n]{0,50}\\bprescrib|\\b(drift\\w*|stray\\w*)\\s+(in)?to\\b[^.;\\n]{0,40}\\bprescrib|\\b(MOs?|medical officers?|doctors?|physicians?|specialists?)\\b[^.;\\n]{0,30}\\bprescrib",
         "sev": "B",
         "instead": "Give drugs from the ASHA kit as per protocol, refer (verify)"
       }

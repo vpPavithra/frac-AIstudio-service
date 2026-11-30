@@ -6,6 +6,7 @@ import { ownerOf } from "../middleware/auth.ts";
 import type { FracService, GenerationStep } from "../services/frac.service.ts";
 import { notFound } from "../utils/response.ts";
 import {
+  type AcceptChangesInput,
   matchQuerySchema,
   versionIdSchema,
   type CreateFracInput,
@@ -63,6 +64,12 @@ export function fracController(fracs: FracService) {
       res.status(202).json({ jobId: job.id });
     },
 
+    /** "Link sources": links existing activities to their sources as a job; 202 with the job id. */
+    async startLinkSources(req: Request, res: Response) {
+      const job = await fracs.startLinkSources(ownerOf(res), param(req.params.id));
+      res.status(202).json({ jobId: job.id });
+    },
+
     /** The agent checks the roles and activities against the documents and the research; nothing is changed. */
     async startRolesVerify(req: Request, res: Response) {
       const job = await fracs.startRolesVerify(ownerOf(res), param(req.params.id));
@@ -96,6 +103,17 @@ export function fracController(fracs: FracService) {
 
     async versions(req: Request, res: Response) {
       res.json({ versions: await fracs.versions(ownerOf(res), param(req.params.id)) });
+    },
+
+    /** Undoes one row Fix all changed; answers with the FRAC. */
+    async undoChange(req: Request, res: Response) {
+      res.json({ frac: await fracs.undoChange(ownerOf(res), param(req.params.id), param(req.params.changeId)) });
+    },
+
+    /** Marks Fix all's changes as reviewed (body `ids`, or all); answers with the FRAC. */
+    async acceptChanges(req: Request, res: Response) {
+      const { ids } = req.body as AcceptChangesInput;
+      res.json({ frac: await fracs.acceptChanges(ownerOf(res), param(req.params.id), ids) });
     },
 
     async restore(req: Request, res: Response) {

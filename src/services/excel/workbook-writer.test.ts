@@ -130,8 +130,9 @@ describe("buildFracWorkbook", () => {
       "Tentative Competency Label",
       "Source",
       "Source tier",
+      "Source link",
     ]);
-    expect(sheets[0].rows[1]).toEqual(["R1", "Conduct VHSND sessions", "", "", "ANM1, ANM2", "IPHS 2022", ""]);
+    expect(sheets[0].rows[1]).toEqual(["R1", "Conduct VHSND sessions", "", "", "ANM1, ANM2", "IPHS 2022", "", ""]);
     expect(sheets[2].rows).toContainEqual(["Method", "Approved method paragraph."]);
     expect(sheets[2].rows).toContainEqual(["Title", "Issuer", "Year", "Use", "Tier", "URL"]);
     expect(sheets[3].rows[5]).toEqual(["Severity", "Check", "Finding", "Detail", "Refs", "Suggested fix", "Found by"]);

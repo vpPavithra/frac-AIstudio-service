@@ -129,6 +129,8 @@ export class MockTextProvider implements TextProvider {
         return this.fixFindings(input);
       case "feedback":
         return this.feedback(input);
+      case "link-sources":
+        return this.linkSources(input);
     }
   }
 
@@ -214,6 +216,13 @@ export class MockTextProvider implements TextProvider {
       roles: { change: false, items: [] }, mapping: [], remaining, notApplied: [], notes: [] };
   }
 
+  /** "Link sources": every activity to the first source on the list (the mock cannot read sources). */
+  private linkSources(input: Record<string, unknown>) {
+    const codes = (input.activities ?? []) as string[];
+    const first = /^(S|D)1\b/m.exec(String(input.sources ?? ""))?.[0] ?? "";
+    return { links: codes.map((code) => ({ code, ref: first })) };
+  }
+
   private fixFindings(input: Record<string, unknown>) {
     const findings = (input.findings ?? []) as { check: string; title: string; fix: string; refs: string[] }[];
     const activities = (input.activities ?? []) as { code: string; text: string }[];
@@ -284,6 +293,8 @@ export class MockTextProvider implements TextProvider {
             postings: Object.fromEntries(postings.map((key, k) => [key, k === 0 || (i + k) % 2 === 0 ? "Yes" : "No"])),
             source: known?.source ?? "Added by team",
             tier: i % 3 === 2 ? "Programme guideline" : "JD",
+            // C4: cite the first source when there is a list (the mock cannot read it)
+            ref: input.refs ? "S1" : "",
           })),
         };
       }),

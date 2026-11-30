@@ -154,6 +154,12 @@ export const fixAllSchema = z.object({
 });
 export type FixAllInput = z.infer<typeof fixAllSchema>;
 
+/** POST /fracs/:id/changes/accept: the Fix all changes to mark reviewed; none means all of them. */
+export const acceptChangesSchema = z.object({
+  ids: z.array(shortText(120, "Change id is required")).max(500).optional(),
+});
+export type AcceptChangesInput = z.infer<typeof acceptChangesSchema>;
+
 /** GET /fracs/match: the position typed on the brief, and its state to rank same-state FRACs first. */
 export const matchQuerySchema = z.object({
   cadre: shortText(200, "Position is required"),

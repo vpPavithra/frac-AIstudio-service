@@ -5,6 +5,18 @@ full pre-deploy test checklist passes.
 
 ## Unreleased: FRAC Studio review decisions (11 Nov 2026)
 
+Added 25 Nov 2026:
+- **Source links (C4).** Activities link to the research source (`S1`…) or uploaded job description (`D1`…) they come
+  from, as they are written: `activity.link = { kind, title, url? }`, a copy so a later research re-run cannot break
+  it; refs not on the list are dropped. `POST /fracs/:id/link-sources` links an existing FRAC's activities (a job,
+  version saved first) and fills empty source tiers from the linked source, e.g. for a dictionary with no tier column. The Excel FRAC sheet gains a "Source link" column (still re-imports).
+- **Cheaper model for ladders (A4): not switched.** `npm run compare:models` rewrote every ladder of two FRACs with
+  Sonnet 5.5 and Haiku 5.5 and ran the expert check: ASHA Karnataka (32) scored the same; on ANM Arunachal Pradesh (37)
+  Haiku added a scope blocker. Ladders stay on Sonnet; Haiku cost $0.03 against $0.31–0.37 for the ladders.
+- **What Fix all changed.** Fix all and Fix on one finding record each row they changed on `lastChanges`, with before
+  and after. `POST /fracs/:id/changes/:changeId/undo` puts one row back (a version is saved first; refused with
+  `CHANGE_EDITED` when the team edited it since), and `POST /fracs/:id/changes/accept` marks changes reviewed.
+
 Added 23 Nov 2026:
 - **Live research progress.** Research is one long call (60–75 s). Its job message now follows the call: each web
   search ("Searching: … (1 of 3)"), the pages it read ("Read 4 pages, e.g. nhm.gov.in, …"), and when it starts
