@@ -65,6 +65,7 @@ flowchart LR
 | `tools/ops/check-config.ts` | `npm run config:check`: rejects bad JSON, secrets, unknown keys and non-numbers in `config/service*.json`, checks `AI_PROVIDER` and `MOCK_PRICED_AS` name a profile, then prints the resolved settings. |
 | `tools/reports/run-ai-report.ts` | `npm run ai:report`: reads `ai_calls`, jobs and reviews from Postgres for a period and writes the AI response report to `reports/`. |
 | `tools/ops/ai-check.ts` | `npm run ai:check`: one tiny real call per tier to the `AI_PROVIDER` profile, printing model, tokens and cost. |
+| `tools/ops/compare-models.ts` | `npm run compare:models -- <fracId> …`: rewrites every ladder with `claude` and `claude-mixed` on an in-memory copy (nothing written), runs a fresh expert check on each, prints findings, cost and time and the decision (`model-compare.ts`). Output in `tools/reports/out/` (gitignored). |
 
 ### `config/` (code that reads configuration)
 
@@ -154,6 +155,9 @@ a version.
 | `ai/research.step.ts` | Step 2: one call; code prefix cleaned, postings as the brief and documents name them (P1, P2…), `VERIFY:` items added to assumptions. Reads attached documents (fewer searches), keeps a Sources sheet's rows and fixed postings, checks each source link (`source-links.ts` `linkSources`), applies an agent-chosen size. |
 | `ai/source-links.ts` | Research source links: keeps a link only when it is a searched page whose title matches the source by more than `SOURCE_LINK_MIN_MATCH` (60%), or an address on the research domains or `SOURCE_LINK_DOMAINS` that answers a quick check (`SOURCE_LINK_CHECK_TIMEOUT_MS`, at most `SOURCE_LINK_MAX_CHECKS` per run); a source with no link takes the best-matching searched page above that score; never reaches internal addresses (`webLink`). |
 | `ai/roles.step.ts` | Step 3: one roles call, then activities in batches; global R/A numbering; team-added activities kept; competencies kept and flagged "roles changed". Roles from a sheet or a match: `fillGaps` writes activities only for empty roles. |
+| `ai/source-refs.ts` | Source links: numbers research sources S1… and uploaded job descriptions D1… for a prompt, turns a ref into a copied `link` (unknown refs dropped) and gives its tier (`tierOf`). Pure. |
+| `ai/link-sources.ts` | "Link sources" job: links existing activities in batches of 40 (default tier) and fills only empty source tiers; `linkSourcesNotReady` refuses with nothing to link. |
+| `fix-changes.ts` | What a fix changed: `diffFix` (activity, competency, ladder rows with before/after), `undoBlocked` (sorted-key compare, refuses edited rows), `applyUndo`. Pure. |
 | `ai/competencies.step.ts` | Step 4: one call; writes `competency@level` on each activity; keeps a ladder only when code and label are unchanged. With a Competencies sheet: `mapToSheet`, one `mapping` call to the fixed codes. |
 | `ai/ladders.step.ts` | Step 5: batches of competencies, saved after each batch; `codes` limits it to "Revise {code}" / "Fix these competencies" / "Rewrite all". |
 

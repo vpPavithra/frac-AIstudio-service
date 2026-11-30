@@ -98,6 +98,10 @@ Kaushal drafts the roles, then writes the activities for each role. It needs res
 2. **Activities:** medium-effort calls, 4 roles per call, 3 calls at once. Each activity carries its text, the postings it applies to (P1, P2…), a source and a source tier (JD, programme guideline, facility standard, or "Inferred – verify"). Progress shows "x of y roles".
 3. **Codes:** roles are renumbered R1…Rn and activities A1…An, numbered across all roles, not per role.
 
+**Source links (25 Nov 2026):** the activities prompt lists the FRAC's research sources as S1…Sn and the team's uploaded job descriptions as D1…Dn (in the cached part of the prompt). Each activity answers with the ref it comes from, and code turns the ref into a copy of that source's title and link (`link` on the activity), so a later research re-run cannot break it. A ref that is not on the list is dropped, never guessed; inferred activities stay unlinked. The Roles screen does not show the link; the Excel has a "Source link" column (the roles import ignores it).
+
+**Link sources for older FRACs (25–26 Nov 2026):** the Roles tab shows "X of Y activities linked to a source; Z with no source tier" and a **Link sources** button (`POST /v1/fracs/:id/link-sources`, job kind `link-sources`). One default-tier call per 40 activities picks each activity's ref. It sets the link and fills an **empty** source tier from the linked source (a research source gives its tier, an uploaded job description gives JD); text, mapping and a tier already set stay. A version is saved first ("Before linking sources") and after ("Sources linked"). Refused with `STEP_NOT_READY` when there are no activities or nothing to cite. Cost: about $0.01–0.03 per FRAC, once. Measured on Staff nurse Bihar: all 31 activities got a tier (20 Programme guideline, 5 JD, 5 Facility standard, 1 Inferred – verify) for about $0.02.
+
 **Behaviour on a revise:**
 
 - Activities the team typed in (source "Added by team") are kept under the role with the same title.
@@ -148,11 +152,21 @@ The team can also write or edit a ladder by hand on its card; hand edits autosav
 
 **Findings:** each finding shows its severity, what was found, the fix, and whether it came from a rule-based check or AI judgement. A finding that cites competencies of this FRAC offers "Fix these competencies" (Step 5). That rewrites ladders, so it fixes findings about level text (scope, accuracy, verbs, ladder shape); it cannot fix a finding about a competency's label ("too broadly defined") or about the whole FRAC ("Does not reflect {state}"). Rename the competency by hand, or add the state items to the research state context and revise the competencies.
 
+**What the fix changed, with Accept and Undo (25 Nov 2026):** Fix all and a single Fix save, row by row, what they changed (`lastChanges`: each activity, competency and ladder with before and after). The Expert check tab lists them grouped by Activities, Competencies and Level ladders, with **Accept**, **Undo**, **Accept group** and **Accept all**, and an All / To review filter; while rows are still to review, a banner above the tabs says so. Accept marks a row reviewed (`POST /v1/fracs/:id/changes/accept`, body `ids` or none for all). Undo puts one row back as it was (`POST /v1/fracs/:id/changes/:changeId/undo`): a version is saved first ("Before undoing: activity A12"), undoing an added competency removes it, unmaps its activities and settles its ladder row, and the check is marked out of date. Undo is refused with `CHANGE_EDITED` when the row was edited since the fix (rows are compared with sorted keys, because Postgres reorders JSON keys), `CHANGE_DECIDED` when already accepted or undone, and `JOB_RUNNING` while a step runs. A reviewed row keeps an Accepted or Undone badge at the end of its group. No AI call, no cost. View-only users do not see the buttons.
+
+**Single Fix vs Fix all:** a single **Fix with the agent** touches only the codes its finding names; **Fix all findings** fixes every open finding.
+
+**Findings that kept coming back (fixed 25 Nov 2026):**
+- A rule-based finding now keeps **every** code it hit in `refs` (it kept 24), so Fix all repairs all of them; the detail text still lists the first few.
+- "The MO / doctor prescribes" no longer counts as the ASHA or ANM prescribing (allow pattern in `config/review-rules.json`).
+- Ladder fixes get the finding's detail and its suggested fix, not only its title, so the ladder writer changes the wording the finding quotes.
+- "Competencies never used": Fix can now move an activity to an existing competency (`competency` and `level` in the fix answer), so the finding can be cleared.
+
 **Download Excel:** available beside "Run expert check" as soon as competencies exist, so the team can open the Excel and confirm it before the check. Before a check, or after edits that put it out of date, the button reads "Download draft Excel"; that file has no "Expert check" sheet, and its "Built" row says "not yet expert-checked". After a clean check it reads "Download Excel" and includes the findings. The workbook has these sheets:
 
 | Sheet | Holds |
 | --- | --- |
-| FRAC | Roles, activities, postings, sources and the competency@level mapping |
+| FRAC | Roles, activities, postings, sources, source links and the competency@level mapping |
 | Competencies | Each competency with type, area and its L1–L5 ladder |
 | Method & Sources | How the FRAC was built and the research sources |
 | Expert check | The findings, when a check has run and is not out of date (no agent names, only "Rule-based check" or "AI judgement (quoted)") |
@@ -367,7 +381,7 @@ A profile holds everything that differs between providers, so switching needs no
 
 **Answers in the wrong shape:** on Claude, ladders, roles, competencies and the review checklist use structured output, so the answer is always valid JSON of the step's shape. Research (web search) and activities (free-key postings) are read as text by a tolerant reader. Any answer that is still unreadable or the wrong shape is asked again once (`LLM_INVALID_RETRIES`, each attempt billed and logged with the reason) before the step fails with `AI_OUTPUT_INVALID`. Ladders already written are kept, so "Write level ladders" only redoes the missing ones.
 
-**Cost savers:** a repeat expert check reuses the stored checklist answer for every competency whose text did not change (`REVIEW_REUSE_ANSWERS`, `migrations/008_review_answer_cache.sql`), so a check after "Fix these competencies" costs only the changed batch and, if the FRAC changed, the state-fit call. "Run a fresh review" still asks everything. The `claude-mixed` profile runs activities and ladders on Haiku 5.5 at about a twentieth of Sonnet's price: four ANM ladders cost $0.004 against about $0.04, with no blockers, but Haiku kept a clinical slip already in the ladder (MgSO4 "for pre-eclampsia"), so compare quality with the expert check before choosing it.
+**Cost savers:** a repeat expert check reuses the stored checklist answer for every competency whose text did not change (`REVIEW_REUSE_ANSWERS`, `migrations/008_review_answer_cache.sql`), so a check after "Fix these competencies" costs only the changed batch and, if the FRAC changed, the state-fit call. "Run a fresh review" still asks everything. The `claude-mixed` profile runs activities and ladders on Haiku 5.5 at about a twentieth of Sonnet's price: four ANM ladders cost $0.004 against about $0.04, with no blockers, but Haiku kept a clinical slip already in the ladder (MgSO4 "for pre-eclampsia"), so compare quality with the expert check before choosing it. **Measured 25 Nov 2026 (`npm run compare:models -- <fracId> …`, about $0.75 per FRAC):** on the ASHA Karnataka FRAC both models gave 0 blockers and 2 majors; on the ANM FRAC Haiku's ladders added a blocker (B1/M1 against B0/M2), so **ladders stay on Sonnet** and `AI_PROVIDER` stays `claude`. Activities and mapping on Haiku (about $0.12 less per FRAC) are still to be measured.
 
 **Speed:** steps run one after another, and a call takes about as long as its output (mostly thinking). Ladders, activities and the review checklist run 6 calls at once; research runs at most 3 searches. The `claude-fast` profile (same model, medium / low thinking) is faster and cheaper; compare it with `claude` on the same FRAC using `npm run ai:report` before choosing it.
 
@@ -391,6 +405,23 @@ The mock bills nothing. Every real profile is Claude. Prices are USD list prices
 - **The mock understates:** it estimates tokens from text length and counts no thinking, so a real run costs more than the mock shows.
 - **Prices change:** edit the `rates` in the profile when they do; no code change.
 - **Measured cost of one standard FRAC on Claude Sonnet 5.5 (research → expert check):** ANM Arunachal $0.84 (6 Nov, 21 calls: research $0.13, roles and activities $0.13, competencies $0.11, ladders $0.31, expert check $0.16); Staff Nurse Karnataka $0.86 (6 Nov); ASHA Karnataka $0.96 first pass (9 Nov: research searched the web, $0.19). Output tokens, mostly thinking, are about 70% of the cost. Per-FRAC reports: `reports/fracs/`.
+- **Cost per FRAC now (30 Nov 2026, Claude Sonnet 5.5 throughout):**
+
+  | Step | Cost |
+  | --- | --- |
+  | Research | about $0.25–0.35 |
+  | Competencies and roles | about $0.15 |
+  | Activities | about $0.10 |
+  | Mapping | about $0.03 |
+  | Level ladders | about $0.40 |
+  | Expert check | about $0.15–0.20 |
+  | **Full FRAC** | **about $1.10–1.20** |
+  | Fix all (on demand) | about $0.30–0.60; a little more on large FRACs since every named row is fixed, but findings now go down in one run |
+  | Single Fix (on demand) | about $0.05–0.15 |
+  | Link sources (on demand, once per older FRAC) | about $0.01–0.03 |
+  | Accept / Undo | $0 (no AI call) |
+
+  Prompt caching is expected to save about 5% ($0.05–0.07 per FRAC); it has not yet been confirmed with a live run.
 - **Spending limit:** one job stops at `JOB_MAX_COST_USD` ($3) of billed spend; a standard FRAC's dearest step is about $0.40.
 
 Source: Claude prices as recorded in the service (`config/ai-providers.json`) on 4 and 6 Nov 2026.
