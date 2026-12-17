@@ -2,6 +2,7 @@
 // and ReviewService (open-in-creator). Built by repositories/index.ts.
 import type { Pool } from "pg";
 import type { Frac, FracVersion } from "../models/frac.model.ts";
+import type { FracReportRecord } from "../models/usage-report.model.ts";
 import { LIMITS } from "../config/constants.ts";
 import { byNewest, clone, iso } from "./row-helpers.ts";
 
@@ -14,6 +15,8 @@ export interface FracRepository {
   update(frac: Frac): Promise<void>;
   get(id: string): Promise<Frac | null>;
   listByOwner(ownerId: string): Promise<Frac[]>;
+  /** Every user's FRACs without their content, newest edit first. Only for the cost report, which is not scoped to an owner. */
+  listForReport(): Promise<FracReportRecord[]>;
   /** The owner's FRACs whose position (cadre) equals `cadre`, ignoring case and surrounding spaces; newest first. */
   findByCadre(ownerId: string, cadre: string): Promise<Frac[]>;
   /**
@@ -26,6 +29,22 @@ export interface FracRepository {
   /** Version list (no documents), newest first. */
   versions(fracId: string): Promise<FracVersion[]>;
   version(fracId: string, versionId: number): Promise<Frac | null>;
+}
+
+interface FracReportDbRow {
+  id: string;
+  owner_id: string;
+  cadre: string;
+  state: string;
+  step: number;
+  imported: string | null;
+  roles: number;
+  competencies: number;
+  /** COUNT comes back as a string. */
+  activities: string;
+  findings: FracReportRecord["findings"];
+  created_at: Date;
+  updated_at: Date;
 }
 
 /** Postgres implementation. The whole Frac is stored as JSONB in `doc`. */
@@ -58,6 +77,23 @@ export class PgFracRepository implements FracRepository {
       [ownerId],
     );
     return rows.map((r) => r.doc);
+  }
+
+  async listForReport(): Promise<FracReportRecord[]> {
+    // Counted in the database: a doc can be 1 MB, and this reads every FRAC
+    const { rows } = await this.pool.query<FracReportDbRow>(
+      `SELECT id, owner_id, cadre, state, step, created_at, updated_at, doc->>'imported' AS imported,
+         jsonb_array_length(doc->'roles') AS roles, jsonb_array_length(doc->'competencies') AS competencies,
+         (SELECT COUNT(*) FROM jsonb_path_query(doc, '$.roles[*].activities[*]')) AS activities,
+         doc->'review'->'findings' AS findings
+       FROM fracs ORDER BY updated_at DESC`,
+    );
+    return rows.map((r) => ({
+      id: r.id, ownerId: r.owner_id, cadre: r.cadre, state: r.state, step: r.step, imported: r.imported,
+      counts: { roles: r.roles, activities: Number(r.activities), competencies: r.competencies },
+      findings: r.findings,
+      createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+    }));
   }
 
   async findByCadre(ownerId: string, cadre: string): Promise<Frac[]> {
@@ -125,6 +161,17 @@ export class MemoryFracRepository implements FracRepository {
       .map((f) => ({ f, at: f.updatedAt }))
       .sort(byNewest)
       .map(({ f }) => clone(f));
+  }
+
+  async listForReport(): Promise<FracReportRecord[]> {
+    return [...this.rows.values()]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((f) => ({
+        id: f.id, ownerId: f.ownerId, cadre: f.cadre, state: f.state, step: f.step, imported: f.imported ?? null,
+        counts: { roles: f.roles.length, activities: f.roles.reduce((n, r) => n + r.activities.length, 0), competencies: f.competencies.length },
+        findings: clone(f.review?.findings ?? null),
+        createdAt: f.createdAt, updatedAt: f.updatedAt,
+      }));
   }
 
   async findByCadre(ownerId: string, cadre: string): Promise<Frac[]> {

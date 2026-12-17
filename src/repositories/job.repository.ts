@@ -15,6 +15,10 @@ export interface JobRepository {
   failStale(before: Date, error: string, errorCode: string): Promise<number>;
   /** Every job created at or after `since`, oldest first (the AI response report). */
   listSince(since: Date): Promise<Job[]>;
+  /** Every job run on one FRAC or review, oldest first. */
+  listForTarget(targetId: string): Promise<Job[]>;
+  /** Keeps a FRAC's name on its jobs; called as the FRAC is deleted, so the cost report can still name it. */
+  labelTarget(targetId: string, label: string): Promise<void>;
   /** A user's queued or running jobs, and their billed AI spend on jobs created since `since` (the per-user limits). */
   ownerUsage(ownerId: string, since: Date): Promise<{ active: number; billedUsd: number }>;
 }
@@ -24,6 +28,7 @@ interface JobRow {
   owner_id: string;
   kind: string;
   target_id: string | null;
+  target_label: string | null;
   status: Job["status"];
   msg: string | null;
   done: number;
@@ -86,6 +91,15 @@ export class PgJobRepository implements JobRepository {
     return rows.map(toJob);
   }
 
+  async listForTarget(targetId: string): Promise<Job[]> {
+    const { rows } = await this.pool.query<JobRow>(`SELECT * FROM jobs WHERE target_id = $1 ORDER BY created_at`, [targetId]);
+    return rows.map(toJob);
+  }
+
+  async labelTarget(targetId: string, label: string): Promise<void> {
+    await this.pool.query(`UPDATE jobs SET target_label = $2 WHERE target_id = $1`, [targetId, label]);
+  }
+
   async ownerUsage(ownerId: string, since: Date): Promise<{ active: number; billedUsd: number }> {
     const active = await this.pool.query<{ n: string }>(
       `SELECT COUNT(*) AS n FROM jobs WHERE owner_id = $1 AND status IN ('queued', 'running')`, [ownerId]);
@@ -112,6 +126,7 @@ const toJob = (r: JobRow): Job => ({
   ownerId: r.owner_id,
   kind: r.kind,
   targetId: r.target_id,
+  targetLabel: r.target_label ?? null,
   status: r.status,
   msg: r.msg ?? "",
   done: r.done,
@@ -165,6 +180,14 @@ export class MemoryJobRepository implements JobRepository {
       active: mine.filter((j) => j.status === "queued" || j.status === "running").length,
       billedUsd: sumBilled(mine.filter((j) => new Date(j.createdAt) >= since).map((j) => j.usage)),
     };
+  }
+
+  async listForTarget(targetId: string): Promise<Job[]> {
+    return (await this.listSince(new Date(0))).filter((j) => j.targetId === targetId);
+  }
+
+  async labelTarget(targetId: string, label: string): Promise<void> {
+    for (const [id, row] of this.rows) if (row.targetId === targetId) this.rows.set(id, { ...row, targetLabel: label });
   }
 
   async listSince(since: Date): Promise<Job[]> {

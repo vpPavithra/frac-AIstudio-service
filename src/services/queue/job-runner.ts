@@ -3,13 +3,14 @@
 // and turns an error into status "error" with a stable code. Created once in src/server.ts and shared by
 // FracService and ReviewService. Stuck rows left by a restart are failed by job-watchdog.service.ts.
 import { randomUUID } from "node:crypto";
-import { JOBS } from "../../config/constants.ts";
+import { JOBS, REPORTS } from "../../config/constants.ts";
 import type { AiCall } from "../../models/ai-call.model.ts";
 import type { Job, JobPatch } from "../../models/job.model.ts";
 import type { AiCallRepository } from "../../repositories/ai-call.repository.ts";
 import type { JobRepository } from "../../repositories/job.repository.ts";
 import { jobContext } from "../../utils/context.ts";
 import { ApiError } from "../../utils/response.ts";
+import { startOfMonth } from "../../utils/report-clock.ts";
 import { describeError, logger } from "../../utils/logger.ts";
 import { INTERRUPTED_MESSAGE, JOB_INTERRUPTED } from "../job-watchdog.service.ts";
 
@@ -25,12 +26,16 @@ export const AI_BUDGET_EXCEEDED = "AI_BUDGET_EXCEEDED";
 /** 429 codes for the per-user limits (JOBS.maxActivePerUser, JOBS.dailyBudgetPerUserUsd), checked before a job starts. */
 export const TOO_MANY_JOBS = "TOO_MANY_JOBS";
 export const DAILY_LIMIT_REACHED = "DAILY_LIMIT_REACHED";
+/** 429 when all users together have spent the month's budget (JOBS.monthlyBudgetUsd). */
+export const MONTHLY_LIMIT_REACHED = "MONTHLY_LIMIT_REACHED";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The per-user limits a job start is checked against; 0 turns one off. */
 export interface UserLimits {
   maxActive: number;
   dailyBudgetUsd: number;
+  /** All users together, per calendar month. Needs the AI call log; omitted or 0 = no limit. */
+  monthlyBudgetUsd?: number;
 }
 
 export const jobRunning = (job: Job) =>
@@ -91,15 +96,17 @@ export class JobRunner {
     private readonly heartbeatMs = JOBS.heartbeatMs,
     private readonly aiCalls?: AiCallRepository,
     private readonly maxCostUsd = JOBS.maxCostUsd,
-    private readonly limits: UserLimits = { maxActive: JOBS.maxActivePerUser, dailyBudgetUsd: JOBS.dailyBudgetPerUserUsd },
+    private readonly limits: UserLimits = { maxActive: JOBS.maxActivePerUser, dailyBudgetUsd: JOBS.dailyBudgetPerUserUsd, monthlyBudgetUsd: JOBS.monthlyBudgetUsd },
   ) {}
 
   /**
    * Inserts the job as queued and returns it at once; the task runs in the background (fire and forget).
    * Refused first with 429 TOO_MANY_JOBS when the user already has `limits.maxActive` jobs running, or 429
-   * DAILY_LIMIT_REACHED when their billed AI spend over the last 24 hours has reached `limits.dailyBudgetUsd`.
+   * DAILY_LIMIT_REACHED when their billed AI spend over the last 24 hours has reached `limits.dailyBudgetUsd`, or 429
+   * MONTHLY_LIMIT_REACHED when everyone's spend this month has reached `limits.monthlyBudgetUsd`.
    */
   async start(spec: StartJob, task: JobTask): Promise<Job> {
+    await this.checkMonthlyLimit();
     await this.checkUserLimits(spec.ownerId);
     const now = new Date().toISOString();
     const job: Job = {
@@ -144,6 +151,18 @@ export class JobRunner {
       if (live) throw jobRunning(live);
       throw err;
     }
+  }
+
+  /** The service-wide guardrail: everyone's billed spend this calendar month. Read from the call log, as the Reports tab does. */
+  private async checkMonthlyLimit(now = new Date()): Promise<void> {
+    const limit = this.limits.monthlyBudgetUsd ?? 0;
+    if (!limit || !this.aiCalls) return;
+    const spent = await this.aiCalls.billedSince(startOfMonth(now, REPORTS.utcOffsetMinutes));
+    if (spent >= limit) {
+      throw new ApiError(429, MONTHLY_LIMIT_REACHED,
+        `FRAC Studio has used this month's AI limit ($${limit}) for all users. It resets at the start of next month; an admin can raise JOB_MONTHLY_BUDGET_USD.`);
+    }
+    if (spent >= (limit * JOBS.monthlyWarnPercent) / 100) logger.warn("Monthly AI limit is close", { spentUsd: Number(spent.toFixed(2)), limitUsd: limit });
   }
 
   /** The per-user guardrails on AI spend: how many jobs run at once, and how much is billed in a day. */

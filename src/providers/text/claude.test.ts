@@ -25,7 +25,7 @@ describe("Claude provider helpers", () => {
   it("prices cache reads and writes at their own rates and adds the web search fee", () => {
     // 1M input of which 600K cache reads ($0.20) and 200K cache writes (1.25 x $2); 5 searches at $10 per 1,000
     const usd = priceUsd(claude, "complex", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 600_000, cacheWriteTokens: 200_000, webSearches: 5 });
-    expect(usd).toBeCloseTo(0.2 * 2 + 0.6 * 0.2 + 0.2 * 2 * 1.25 + 0.05);
+    expect(usd).toBeCloseTo(0.2 * 2 + 0.6 * 0.1 + 0.2 * 2 * 1.25 + 0.05);
   });
 });
 

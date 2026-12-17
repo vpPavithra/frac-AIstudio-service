@@ -13,6 +13,7 @@ import { DocumentService } from "../services/document.service.ts";
 import { FracService } from "../services/frac.service.ts";
 import { JobRunner } from "../services/queue/job-runner.ts";
 import { ReviewService } from "../services/review.service.ts";
+import { UsageReportService } from "../services/usage-report.service.ts";
 
 const OWNER = { "x-user-id": "mock-user" };
 
@@ -22,7 +23,7 @@ function setup() {
   const provider = createMockProvider();
   const reviews = new ReviewService(repos, runner, new ChecklistReviewer(provider), () => loadReviewRules());
   const fracs = new FracService(repos, runner, reviews, () => "Method text", provider);
-  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, provider }), runner, fracs, reviews };
+  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, reports: new UsageReportService(repos), users: repos.users, provider }), runner, fracs, reviews };
 }
 
 type App = ReturnType<typeof setup>["app"];

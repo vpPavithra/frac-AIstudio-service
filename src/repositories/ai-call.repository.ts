@@ -8,6 +8,10 @@ export interface AiCallRepository {
   insert(call: AiCall): Promise<void>;
   /** Every call made at or after `since`, oldest first. */
   listSince(since: Date): Promise<AiCall[]>;
+  /** The calls these jobs made, oldest first (one FRAC in the cost report). */
+  listForJobs(jobIds: string[]): Promise<AiCall[]>;
+  /** Billed spend (estimates left out) of every user at or after `since`, for the monthly limit. */
+  billedSince(since: Date): Promise<number>;
 }
 
 interface AiCallRow {
@@ -68,6 +72,19 @@ export class PgAiCallRepository implements AiCallRepository {
     const { rows } = await this.pool.query<AiCallRow>(`SELECT * FROM ai_calls WHERE created_at >= $1 ORDER BY created_at, id`, [since]);
     return rows.map(fromRow);
   }
+
+  async listForJobs(jobIds: string[]): Promise<AiCall[]> {
+    if (!jobIds.length) return [];
+    const { rows } = await this.pool.query<AiCallRow>(
+      `SELECT * FROM ai_calls WHERE job_id IN (${jobIds.map((_, i) => `$${i + 1}`).join(", ")}) ORDER BY created_at, id`, jobIds);
+    return rows.map(fromRow);
+  }
+
+  async billedSince(since: Date): Promise<number> {
+    const { rows } = await this.pool.query<{ usd: string | null }>(
+      `SELECT SUM(cost_usd) AS usd FROM ai_calls WHERE created_at >= $1 AND estimated = false`, [since]);
+    return Number(rows[0]?.usd ?? 0);
+  }
 }
 
 export class MemoryAiCallRepository implements AiCallRepository {
@@ -79,5 +96,13 @@ export class MemoryAiCallRepository implements AiCallRepository {
 
   async listSince(since: Date): Promise<AiCall[]> {
     return this.calls.filter((c) => new Date(c.createdAt) >= since).map(clone);
+  }
+
+  async listForJobs(jobIds: string[]): Promise<AiCall[]> {
+    return this.calls.filter((c) => c.jobId && jobIds.includes(c.jobId)).map(clone);
+  }
+
+  async billedSince(since: Date): Promise<number> {
+    return this.calls.filter((c) => !c.estimated && new Date(c.createdAt) >= since).reduce((sum, c) => sum + c.costUsd, 0);
   }
 }

@@ -13,6 +13,8 @@ export interface Job {
   ownerId: string;
   kind: string;
   targetId: string | null;
+  /** The FRAC's name ("ANM · Bihar"), set when that FRAC is deleted so its cost can still be named. */
+  targetLabel?: string | null;
   status: JobStatus;
   msg: string;
   done: number;

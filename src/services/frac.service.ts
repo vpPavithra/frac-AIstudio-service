@@ -365,9 +365,11 @@ export class FracService {
    * with the link to the FRAC cleared. Refused with 409 JOB_RUNNING while a step or check is running on it.
    */
   async remove(ownerId: string, id: string): Promise<void> {
-    await this.get(ownerId, id);
+    const frac = await this.get(ownerId, id);
     const active = await this.repos.jobs.activeFor(id);
     if (active) throw conflict("JOB_RUNNING", "A step is running on this FRAC. Wait for it to finish, then delete it.");
+    // The jobs stay for the cost report; without the name their spend could not be told apart
+    await this.repos.jobs.labelTarget(id, `${frac.cadre} · ${frac.state}`);
     await this.repos.documents.deleteForFrac(id);
     await this.repos.reviews.detachFrac(id);
     await this.repos.fracs.delete(id);

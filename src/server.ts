@@ -19,6 +19,7 @@ import { memoryRepositories, pgRepositories } from "./repositories/index.ts";
 import { DocumentService } from "./services/document.service.ts";
 import { FracService } from "./services/frac.service.ts";
 import { ReviewService } from "./services/review.service.ts";
+import { UsageReportService } from "./services/usage-report.service.ts";
 import { describeError, logger } from "./utils/logger.ts";
 
 // "memory" keeps everything in process (lost on restart); any other value means Postgres via POSTGRES_* env vars
@@ -58,7 +59,7 @@ async function start(): Promise<void> {
       logger.warn("Server run not recorded", { error: describeError(err) });
       return null;
     });
-  const server = createApp({ fracs, documents, reviews, jobs: repos.jobs, provider }).listen(SERVER.port, () => {
+  const server = createApp({ fracs, documents, reviews, jobs: repos.jobs, reports: new UsageReportService(repos), users: repos.users, provider }).listen(SERVER.port, () => {
     logger.info("frac-studio-service listening", { port: SERVER.port, store: inMemory ? "memory" : "postgres", ai: provider.name, run: runId });
   });
   // MOCK_SEED: fill the memory store with sample FRACs/reviews for local UI work (mock provider only)

@@ -10,6 +10,7 @@ import { health } from "./health/health.controller.ts";
 import { errorHandler } from "./middleware/errorHandler.ts";
 import { requireOwner, requireServiceKey, USER_ID_HEADER } from "./middleware/auth.ts";
 import { rateLimitPerOwner } from "./middleware/rate-limit.ts";
+import { rememberUser } from "./middleware/remember-user.ts";
 import { requestContextMiddleware } from "./middleware/requestContext.ts";
 import { requestLogger } from "./middleware/requestLogger.ts";
 import { apiRoutes, type RouteDeps } from "./routes/index.ts";
@@ -35,7 +36,7 @@ export function createApp(deps: RouteDeps): express.Express {
   app.use(express.json({ limit: `${LIMITS.maxJsonMb}mb` }));
 
   app.get("/health", health);
-  app.use("/v1", requireServiceKey, requireOwner, rateLimitPerOwner(), apiRoutes(deps));
+  app.use("/v1", requireServiceKey, requireOwner, rateLimitPerOwner(), rememberUser(deps.users), apiRoutes(deps));
   app.use(errorHandler);
 
   return app;

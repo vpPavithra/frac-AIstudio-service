@@ -53,7 +53,7 @@ export interface ReviewSummary {
 }
 
 /** Worst open severity in a report, for list views ("worst severity" in spec 8). */
-export function worstSeverity(report: Report | null): "B" | "M" | "m" | null {
+export function worstSeverity(report: { findings: Pick<Finding, "sev" | "fixed">[] } | null): "B" | "M" | "m" | null {
   const open = report?.findings.filter((f) => !f.fixed) ?? [];
   return (["B", "M", "m"] as const).find((sev) => open.some((f) => f.sev === sev)) ?? null;
 }

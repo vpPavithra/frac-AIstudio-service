@@ -65,6 +65,9 @@
   "JOB_MAX_COST_USD": 3,
   "JOB_MAX_ACTIVE_PER_USER": 2,
   "JOB_DAILY_BUDGET_PER_USER_USD": 10,
+  "// monthly limit": "Billed AI spend of all users together in a calendar month on the report clock (IST). New steps are refused at JOB_MONTHLY_BUDGET_USD (429 MONTHLY_LIMIT_REACHED; 0 = no limit); the Reports tab and the log warn from JOB_MONTHLY_WARN_PERCENT of it. A step already running finishes, so the month can end slightly over.",
+  "JOB_MONTHLY_BUDGET_USD": 100,
+  "JOB_MONTHLY_WARN_PERCENT": 80,
 
   "// postgres": "Pool sizing only; the connection (host, user, password) stays in .env or the secret store.",
   "POSTGRES_POOL_MAX": 10,

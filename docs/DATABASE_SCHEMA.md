@@ -1,7 +1,7 @@
 # Database schema
 
-FRAC Studio stores everything in one PostgreSQL database: 9 tables, created by the 10 files in `migrations/`
-(`001_init.sql` to `011_frac_dictionary_documents.sql`). Each FRAC is kept whole as one JSONB document; the other tables hold
+FRAC Studio stores everything in one PostgreSQL database: 10 tables, created by the 12 files in `migrations/`
+(`001_init.sql` to `012_report_names.sql`). Each FRAC is kept whole as one JSONB document; the other tables hold
 history, uploads, reviews, background jobs and AI cost records. This file is the reference for every table, column,
 constraint, index and JSONB shape. To open the database in pgAdmin, see [DATABASE.md](DATABASE.md).
 
@@ -15,7 +15,7 @@ The migrations are the source of truth. When you add one, update this file in th
 | Connection | `POSTGRES_HOST`, `POSTGRES_PORT` (default 5432), `POSTGRES_DATABASE`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; pool: `POSTGRES_POOL_MAX`, `POSTGRES_CONNECT_TIMEOUT_MS`, `POSTGRES_IDLE_TIMEOUT_MS` (`src/config/db.ts`) |
 | Applying migrations | `npm run migrate`, or `MIGRATE_ON_START=true` on server start (`src/db/migrate.ts`). Each file runs once, in its own transaction, and is recorded in `schema_migrations` |
 | No database | `FRAC_STUDIO_STORE=memory` keeps everything in memory; data is lost on restart |
-| Data ownership | Every user-facing table has `owner_id`, taken from the `x-user-id` header the uiproxy sends. Every read filters by it, so a user sees only their own rows |
+| Data ownership | Every user-facing table has `owner_id`, taken from the `x-user-id` header the uiproxy sends. Every read filters by it, so a user sees only their own rows. The exception is the cost report (`/v1/reports`), which reads every user's rows; the uiproxy limits it by role |
 | Never stored | Uploaded files themselves, and AI prompt or answer text |
 
 | Table | Holds | Written when | Migration |
@@ -24,9 +24,10 @@ The migrations are the source of truth. When you add one, update this file in th
 | `frac_versions` | Snapshots of a FRAC for History and restore | Each completed step, revise, upload, re-apply, restore | 001 |
 | `frac_documents` | Uploaded job descriptions and sheets (extracted text and parsed rows) | Upload on the Research tab | 010, 011 |
 | `reviews` | Review FRAC reports and Creator expert checks | Review upload, expert check | 001, 003 |
-| `jobs` | Background steps, their progress and AI spend | Every AI step, check or review | 001, 002, 009 |
+| `jobs` | Background steps, their progress and AI spend | Every AI step, check or review | 001, 002, 009, 012 |
 | `review_answer_cache` | Stored AI checklist answers, reused when the text has not changed | Expert check | 008 |
 | `ai_calls` | One row per AI model call: tokens, cost, latency | Every AI call | 004, 005, 006 |
+| `frac_studio_users` | The display name behind each user id | A user's first request, and when the name changes | 012 |
 | `server_runs` | One row per service start and stop | Service start and shutdown | 007 |
 | `schema_migrations` | Which migration files have run | `npm run migrate` | created by `migrate.ts` |
 
@@ -45,11 +46,12 @@ erDiagram
 - Deleting a FRAC deletes its versions and documents, and keeps its reviews with `frac_id` set to null.
 - `jobs.target_id` points at a FRAC **or** a review, so it has no foreign key.
 - Deleting a job keeps its `ai_calls` rows with `job_id` set to null, so cost reports stay complete.
+- `frac_studio_users.id` matches the `owner_id` columns, with no foreign key: a user may have no name yet.
 - `review_answer_cache`, `server_runs` and `schema_migrations` link to no other table.
 
 ## Why each table is needed and how it is used
 
-The first six tables are required for the app to work. The last three support cost reporting and migrations; the app
+The first six tables are required for the app to work. The last four support cost reporting and migrations; the app
 keeps working without their data, but reports, limits and upgrades depend on them.
 
 | Table | Why it is needed | Written by | Read by | Without it |
@@ -61,6 +63,7 @@ keeps working without their data, but reports, limits and upgrades depend on the
 | `jobs` | Long AI steps run in the background, so a step survives a page reload and the portal shows progress. It also enforces the guardrails | `services/queue/job-runner.ts`: insert on start, updates for progress, usage and the result | Portal polling (`GET /v1/jobs/:id`), one active job per target (`activeFor`, unique index), 2 running steps and the $10 daily limit per user (`ownerUsage`), the watchdog that fails stuck jobs (`failStale`) | No AI steps, no progress, no limits |
 | `review_answer_cache` | Cost saving. A re-run expert check asks the AI only about competencies whose text changed | `services/ai-review.service.ts`, insert-only | The same service, before each AI checklist call | Every re-run pays for every competency again |
 | `ai_calls` | Cost and quality reporting per call: tokens, cost, latency, failures | `services/ai/ask-model.ts` through the job runner | `npm run ai:report`, `ai:report:daily`, `ai:report:run` (`tools/reports/`) | No cost reports; the app still runs |
+| `frac_studio_users` | The cost report shows who created a FRAC by name, not only by id | `middleware/remember-user.ts`, from the uiproxy's `x-user-name` header | `services/usage-report.service.ts` | The report shows ids only |
 | `server_runs` | Lets a report cover exactly one service run | `server.ts` on start and on clean stop | `npm run ai:report:run` | No per-run report; the app still runs |
 | `schema_migrations` | Records which migrations ran, so each runs only once | `src/db/migrate.ts` | `src/db/migrate.ts` on every `npm run migrate` or start with `MIGRATE_ON_START` | Migrations would run again on every start |
 
@@ -192,6 +195,7 @@ One row per background task: a Creator step, an expert check, a review or a role
 | `error` | TEXT | Yes | | Error message for the user |
 | `error_code` | TEXT | Yes | | Stable code, e.g. `JOB_INTERRUPTED`, `AI_BUDGET_EXCEEDED` (002) |
 | `usage` | JSONB | No | `'{}'` | AI spend so far ([shape](#jobsusage-ai-spend-of-a-job)); feeds the per-user daily limit |
+| `target_label` | TEXT | Yes | | "ANM · Bihar", written when the FRAC is deleted, so the cost report can still name it (012) |
 | `created_at` | TIMESTAMPTZ | No | `now()` | |
 | `updated_at` | TIMESTAMPTZ | No | `now()` | |
 
@@ -201,6 +205,7 @@ Indexes:
 - `jobs_status_updated_idx (status, updated_at)`: the watchdog that fails stuck jobs (002).
 - `jobs_one_active_per_target`: `UNIQUE (target_id) WHERE status IN ('queued', 'running') AND target_id IS NOT NULL`.
   At most one active job per FRAC or review, so a double click or a second tab cannot start a second paid job (009).
+- `jobs_created_idx (created_at)`: the cost report's period (012).
 
 ### `review_answer_cache`
 
@@ -243,6 +248,16 @@ One row per AI model call, for the AI cost reports (`npm run ai:report`). Writte
 | `created_at` | TIMESTAMPTZ | No | `now()` | When the call finished |
 
 Indexes: `ai_calls_created_idx (created_at)`, `ai_calls_job_idx (job_id)`, `ai_calls_started_idx (started_at)` (005).
+
+### `frac_studio_users`
+
+One row per user who opened FRAC Studio since migration 012. Named with a prefix because the database may be shared.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | No | | Primary key. The `x-user-id` the uiproxy sends |
+| `name` | TEXT | No | | The `x-user-name` the uiproxy sends (percent-encoded in the header) |
+| `last_seen_at` | TIMESTAMPTZ | No | `now()` | When the name was last saved |
 
 ### `server_runs`
 

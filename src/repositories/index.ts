@@ -7,6 +7,7 @@ import { MemoryFracRepository, PgFracRepository, type FracRepository } from "./f
 import { MemoryJobRepository, PgJobRepository, type JobRepository } from "./job.repository.ts";
 import { MemoryReviewAnswerCacheRepository, PgReviewAnswerCacheRepository, type ReviewAnswerCacheRepository } from "./review-answer-cache.repository.ts";
 import { MemoryReviewRepository, PgReviewRepository, type ReviewRepository } from "./review.repository.ts";
+import { MemoryUserRepository, PgUserRepository, type UserRepository } from "./user.repository.ts";
 import { MemoryServerRunRepository, PgServerRunRepository, type ServerRunRepository } from "./server-run.repository.ts";
 
 /** One repository per entity, passed to the services as a bundle. */
@@ -22,6 +23,8 @@ export interface Repositories {
   reviewAnswers: ReviewAnswerCacheRepository;
   /** Documents attached to a FRAC: brief text for research, and standard sheet imports. */
   documents: DocumentRepository;
+  /** Display names by user id, for the cost report. */
+  users: UserRepository;
 }
 
 export function pgRepositories(pool: Pool): Repositories {
@@ -33,6 +36,7 @@ export function pgRepositories(pool: Pool): Repositories {
     serverRuns: new PgServerRunRepository(pool),
     reviewAnswers: new PgReviewAnswerCacheRepository(pool),
     documents: new PgDocumentRepository(pool),
+    users: new PgUserRepository(pool),
   };
 }
 
@@ -45,5 +49,6 @@ export function memoryRepositories(): Repositories {
     serverRuns: new MemoryServerRunRepository(),
     reviewAnswers: new MemoryReviewAnswerCacheRepository(),
     documents: new MemoryDocumentRepository(),
+    users: new MemoryUserRepository(),
   };
 }

@@ -12,7 +12,7 @@
     "webSearch": true,
     "serverFallback": { "complex": true, "default": false },
     "rates": {
-      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.2 },
+      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.1 },
       "default": { "inUsdPer1M": 0.1, "outUsdPer1M": 0.5, "cacheReadUsdPer1M": 0.01 },
       "cacheWriteMultiplier": 1.25,
       "webSearchUsdPer1K": 10
@@ -27,8 +27,8 @@
     "thinking": { "complex": "medium", "default": "low" },
     "webSearch": true,
     "rates": {
-      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.2 },
-      "default": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.2 },
+      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.1 },
+      "default": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.1 },
       "cacheWriteMultiplier": 1.25,
       "webSearchUsdPer1K": 10
     }
@@ -37,13 +37,13 @@
   "claude": {
     "kind": "claude",
     "keyEnv": "ANTHROPIC_API_KEY",
-    "//": "Claude Sonnet 5.5 on both tiers (team decision, 4 Nov 2026; the spec suggests Opus for complex). Prices checked 4 Nov 2026. Cache writes bill at 1.25x input.",
+    "//": "Claude Sonnet 5.5 on both tiers (team decision, 4 Nov 2026; the spec suggests Opus for complex). Prices checked 17 Dec 2026: cache reads are $0.10 per million (0.05x input), not the $0.20 used until then. Cache writes bill at 1.25x input.",
     "models": { "complex": "claude-sonnet-5-5", "default": "claude-sonnet-5-5" },
     "thinking": { "complex": "high", "default": "medium" },
     "webSearch": true,
     "rates": {
-      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.2 },
-      "default": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.2 },
+      "complex": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.1 },
+      "default": { "inUsdPer1M": 2, "outUsdPer1M": 10, "cacheReadUsdPer1M": 0.1 },
       "cacheWriteMultiplier": 1.25,
       "webSearchUsdPer1K": 10
     }

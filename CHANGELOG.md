@@ -5,6 +5,14 @@ full pre-deploy test checklist passes.
 
 ## Unreleased: FRAC Studio review decisions (11 Nov 2026)
 
+Added 17 Dec 2026:
+- **Cost report.** `GET /reports/usage` (and `/export.xlsx`) and `GET /reports/fracs/:id` give every user's FRACs and
+  reviews with AI runs, tokens, cost and limits, from `ai_calls`. Migration 012 adds user names (`frac_studio_users`, from
+  the uiproxy's `x-user-name` header) and keeps a deleted FRAC's name on its jobs. The uiproxy limits these by role.
+- **Monthly limit.** New AI steps are refused for everyone (`MONTHLY_LIMIT_REACHED`) once the month's billed spend
+  reaches `JOB_MONTHLY_BUDGET_USD` ($100). Before, only per-step and per-user limits existed.
+- **Price fix.** Sonnet 5.5 cache reads are $0.10 per million tokens, not $0.20. Costs already recorded are not changed.
+
 Added 25 Nov 2026:
 - **Source links (C4).** Activities link to the research source (`S1`…) or uploaded job description (`D1`…) they come
   from, as they are written: `activity.link = { kind, title, url? }`, a copy so a later research re-run cannot break

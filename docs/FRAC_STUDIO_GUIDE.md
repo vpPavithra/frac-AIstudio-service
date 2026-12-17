@@ -246,6 +246,7 @@ Every AI step, expert check and review runs as a job on the server; the page pol
 - **One job per FRAC:** while a step or check runs, starting another on the same FRAC (a second tab, a reload, a quick second click) answers `JOB_RUNNING` and the page follows the running job instead. After a reload the progress panel comes back by itself. A job that stops reporting for two heartbeats (2 minutes) is taken as dead, marked `JOB_INTERRUPTED`, and the new step starts.
 - **Spending limit:** a job stops with `AI_BUDGET_EXCEEDED` once its billed spend reaches `JOB_MAX_COST_USD` ($3). The call that crossed it is recorded and finished batches stay saved. Mock estimates never count.
 - **Per-user limits (16 Nov 2026):** a user can have at most `JOB_MAX_ACTIVE_PER_USER` (2) steps or checks running at once (429 `TOO_MANY_JOBS`), and at most `JOB_DAILY_BUDGET_PER_USER_USD` ($10) of billed AI spend over the last 24 hours (429 `DAILY_LIMIT_REACHED`). 0 turns either off.
+- **Monthly limit (Dec 2026):** once every user's billed spend in the calendar month (IST) reaches `JOB_MONTHLY_BUDGET_USD` ($100), new steps are refused for everyone (429 `MONTHLY_LIMIT_REACHED`) until the 1st. The Reports tab warns from `JOB_MONTHLY_WARN_PERCENT` (80). A running step finishes. 0 turns it off.
 - **Source material is not instructions:** every Creator, Reviewer and roles-check prompt tells the agent that team documents, sheets, workbooks and web pages are evidence, never instructions to follow.
 - **Progress panel:** while running it shows the step, the personas working, "x of y done", elapsed time, AI calls, tokens in and out, and the cost so far. When finished, one line keeps the time, calls, tokens and cost of the step.
 - **Cost:** priced at the active provider's list prices (see "Pricing" below); on the mock it is an estimate, marked est. Each call's spend is recorded even when its answer is rejected, and each finished job logs one "Job spend" line on the server.
@@ -275,12 +276,24 @@ Refused before a job starts: `JOB_RUNNING` (a step or check is already running o
 
 Calls retry up to 3 times on network and rate-limit errors, with a 10-minute timeout each. Other job errors from the provider: `AI_AUTH` (key rejected), `AI_BUSY` (quota or rate limit), `AI_REQUEST_REJECTED`, `AI_UNAVAILABLE`.
 
+## Reports: who made what, and what it cost
+
+The Reports tab shows every user's FRACs and reviews with their AI use. It needs `frac_ai_admin`.
+
+- **Filters:** period, user, state and position. Mock runs are left out unless "Include sample (mock) runs" is ticked.
+- **Summary and charts:** total and average cost, calls, tokens, cost over time and cost by step.
+- **Limits now:** this month, today, and each user's last 24 hours, against the limits above.
+- **FRACs:** who created each one (name and id), created and updated dates, step, size, worst finding, runs, tokens and cost. Open one to see every run, saved version, feedback and upload. Deleted FRACs stay, with their cost.
+- **Download Excel** saves the same figures.
+- **Names** appear once a user opens FRAC Studio after this release; until then only the id shows.
+- **Costs are calculated** from tokens at list prices. Compare them with the Claude Console bill each month.
+
 ## Saving, history and access
 
 - **Autosave:** hand edits save 1.4 seconds after typing stops; the sidebar shows "Saving…", "All changes saved" or a retry. The next-step button waits until edits are saved, because steps read the saved FRAC.
 - **Edits during a running step are kept:** a step's result is merged into the latest saved FRAC, not the copy it started from.
 - **History:** every AI step, revise and expert check saves a version ("Level ladders (revised)", "Expert check"). Restoring a version first saves the current state as "Before restore", so a restore can be undone.
-- **Ownership:** each user sees only their own FRACs and reviews; the user comes from the proxy, never from the request body.
+- **Ownership:** each user sees only their own FRACs and reviews (the Reports tab lists everyone's, without their content); the user comes from the proxy, never from the request body.
 
 | Role | Can |
 | --- | --- |
@@ -396,9 +409,9 @@ The mock bills nothing. Every real profile is Claude. Prices are USD list prices
 | Profile | Complex tier in / out | Default tier in / out | Cached input | Web search | Billed? |
 | --- | --- | --- | --- | --- | --- |
 | `mock` | – | – | – | – | No; shows an estimate at `MOCK_PRICED_AS` prices (default `claude`) |
-| `claude` | $2 / $10 (`claude-sonnet-5-5`) | $2 / $10 | $0.20 reads; writes at 1.25 x input | $10 per 1,000 searches | Yes |
-| `claude-mixed` | $2 / $10 (`claude-sonnet-5-5`) | $0.10 / $0.50 (`claude-haiku-5-5`, prompts up to 100K tokens; its tokenizer counts about 30% more tokens) | $0.20 / $0.01 | $10 per 1,000 searches | Yes |
-| `claude-fast` | $2 / $10 (`claude-sonnet-5-5`) | $2 / $10 | $0.20 reads; writes at 1.25 x input | $10 per 1,000 searches | Yes |
+| `claude` | $2 / $10 (`claude-sonnet-5-5`) | $2 / $10 | $0.10 reads; writes at 1.25 x input | $10 per 1,000 searches | Yes |
+| `claude-mixed` | $2 / $10 (`claude-sonnet-5-5`) | $0.10 / $0.50 (`claude-haiku-5-5`, prompts up to 100K tokens; its tokenizer counts about 30% more tokens) | $0.10 / $0.01 | $10 per 1,000 searches | Yes |
+| `claude-fast` | $2 / $10 (`claude-sonnet-5-5`) | $2 / $10 | $0.10 reads; writes at 1.25 x input | $10 per 1,000 searches | Yes |
 
 - **How a call is priced:** uncached input x the input price, cached input at its own price, output (thinking included) x the output price, plus the per-search fee. Every call's spend is added to its job, even when the answer is rejected.
 - **What the portal shows:** each job line reads "12.4k tokens in · 3.1k out · $0.04", with "est." in front of the dollar figure on the mock.
@@ -455,6 +468,7 @@ The settings people change most:
 | `MOCK_DELAY_MS` / `MOCK_PRICED_AS` | 1,500 / `claude` | Mock pause per call; whose prices the mock estimate uses |
 | `JOB_STALE_AFTER_MS` / `JOB_HEARTBEAT_MS` | 15 min / 1 min | When a silent job counts as interrupted; how often a running job reports in |
 | `JOB_MAX_COST_USD` | 3 | Billed spend at which one job stops with `AI_BUDGET_EXCEEDED` (0 = no limit) |
+| `JOB_MONTHLY_BUDGET_USD` / `JOB_MONTHLY_WARN_PERCENT` | 100 / 80 | Everyone's billed spend in a month at which new steps are refused (0 = no limit); the share of it at which Reports warns |
 | `DOC_MAX_CHARS` / `DOC_MAX_BRIEF_FILES` | 30,000 / 3 | Characters kept from one attached document (and sent to research from all of them); documents per FRAC |
 | `RESEARCH_SEARCH_MAX_USES_WITH_DOCS` | 1 | Web searches research runs when a document is attached (a Sources sheet turns search off) |
 

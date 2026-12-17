@@ -13,6 +13,7 @@ import { pgRepositories } from "../src/repositories/index.ts";
 import { DocumentService } from "../src/services/document.service.ts";
 import { FracService } from "../src/services/frac.service.ts";
 import { ReviewService } from "../src/services/review.service.ts";
+import { UsageReportService } from "../src/services/usage-report.service.ts";
 import { stubProvider } from "./support/stub-provider.ts";
 import { gnmSample } from "./support/sample-workbooks.ts";
 import { goodLevels } from "./support/test-data.ts";
@@ -35,7 +36,7 @@ async function setup() {
   const reviews = new ReviewService(repos, runner, new ComputedOnlyReviewer(), () => loadReviewRules());
   const provider = stubProvider();
   const fracs = new FracService(repos, runner, reviews, () => "Method", provider);
-  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, provider }), runner, pool, applied };
+  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, reports: new UsageReportService(repos), users: repos.users, provider }), runner, pool, applied };
 }
 
 const roles = [
@@ -53,7 +54,7 @@ const competencies = [
 describe("Postgres path (pg-mem)", () => {
   it("applies every migration once and is a no-op the second time", async () => {
     const { pool, applied } = await setup();
-    expect(applied).toEqual(["001_init.sql", "002_job_error_code.sql", "003_review_fingerprint.sql", "004_ai_calls.sql", "005_ai_call_started_at.sql", "006_ai_call_thinking_tokens.sql", "007_server_runs.sql", "008_review_answer_cache.sql", "009_one_active_job.sql", "010_frac_documents.sql", "011_frac_dictionary_documents.sql"]);
+    expect(applied).toEqual(["001_init.sql", "002_job_error_code.sql", "003_review_fingerprint.sql", "004_ai_calls.sql", "005_ai_call_started_at.sql", "006_ai_call_thinking_tokens.sql", "007_server_runs.sql", "008_review_answer_cache.sql", "009_one_active_job.sql", "010_frac_documents.sql", "011_frac_dictionary_documents.sql", "012_report_names.sql"]);
     expect(await runMigrations(pool, loadMigrations())).toEqual([]);
   });
 

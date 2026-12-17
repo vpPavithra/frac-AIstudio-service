@@ -76,6 +76,9 @@ Portal client: `project/ws/app/src/lib/routes/frac-studio/services/frac-studio-a
 | 30 | `POST /v1/fracs/:id/fixes/outdated` | `replaceOutdated` | 200 | none |
 | 31 | `POST /v1/fracs/:id/fixes/all` | `fixAll` | 202 job | 1 + ladders |
 | 32 | `DELETE /v1/fracs/:id` | `deleteFrac` | 204 | none |
+| 33 | `GET /v1/reports/usage` | `usageReport` | 200 | none |
+| 34 | `GET /v1/reports/usage/export.xlsx` | `exportUsageReport` | 200 file | none |
+| 35 | `GET /v1/reports/fracs/:id` | `fracReport` | 200 | none |
 
 Rows 22–26 and the `seed` on #3 were added for the Nov 2026 review decisions, rows 27–30 on 13 Nov 2026, row 31 on 16 Nov 2026
 (`docs/releases/REVIEW_DECISIONS_2026-11.md`). With documents or a seed, steps 7–10 make fewer AI calls; see
@@ -435,6 +438,20 @@ competencies by code (fields; `added` carries its ladder), and ladders by code. 
   - `brief`: a text guide to what a job description should contain.
 - The layouts are the Creator's own Excel download, so a downloaded FRAC re-imports.
 
+### 33–35. Reports: FRACs, AI use, cost and limits (Dec 2026)
+
+- **When:** the Reports tab. These are the only endpoints that answer with **every user's** data. The service does not
+  check roles; the uiproxy does (`/protected/v8/fracStudio/reports/*`, role `FRAC_AI_ADMIN`).
+- **`GET /v1/reports/usage`** query, all optional: `from`, `to` (`YYYY-MM-DD`, IST days, inclusive), `user`, `state`,
+  `cadre`, `estimates=true` (count mock and free-tier runs, left out by default). Answer: `totals`, `limits`, `byDay`,
+  `byStep`, `byUser`, `byModel`, `fracs`, `reviews` and the filter `options`. `limits` ignores the filters.
+- **Deleted FRACs** stay in `fracs` with `deleted: true`, their name and their cost.
+- **`.../export.xlsx`** takes the same query.
+- **`GET /v1/reports/fracs/:id`**: one FRAC's runs, saved versions, feedback and uploads over its whole life, without
+  its content. `sample: true` marks mock runs; they are not in the cost totals.
+- Costs are calculated per call from tokens at the profile's list prices. The bill is in the Claude Console.
+- Shapes: `src/models/usage-report.model.ts`.
+
 ---
 
 ## 4. Which endpoint the portal calls, step by step
@@ -562,6 +579,7 @@ cut the ladders step to well under a cent in a test (4 ladders for $0.004). Repo
 | `STEP_NOT_READY` | 409 | An earlier step is missing |
 | `JOB_RUNNING` | 409 | A step, check or review re-run is already running on this target; `details.jobId` names it |
 | `TOO_MANY_JOBS` | 429 | The user already has `JOB_MAX_ACTIVE_PER_USER` (2) steps or checks running; wait for one to finish |
+| `MONTHLY_LIMIT_REACHED` | 429 | Every user's billed AI spend this month (IST) reached `JOB_MONTHLY_BUDGET_USD` ($100); no new step starts for anyone until the 1st or until the limit is raised |
 | `DAILY_LIMIT_REACHED` | 429 | The user's billed AI spend over the last 24 hours reached `JOB_DAILY_BUDGET_PER_USER_USD` ($10); estimates never count |
 | `NO_COMPETENCIES` | 400 | The expert check needs at least one competency |
 | `FILE_REQUIRED`, `FILE_TYPE_NOT_ALLOWED` | 400 | Upload one file as `file`: `.xlsx` for a review; for documents PDF/DOCX/TXT (brief) or .xlsx/.csv (sheets) |

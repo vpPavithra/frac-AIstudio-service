@@ -11,6 +11,7 @@ import { memoryRepositories } from "../src/repositories/index.ts";
 import { DocumentService } from "../src/services/document.service.ts";
 import { FracService } from "../src/services/frac.service.ts";
 import { ReviewService } from "../src/services/review.service.ts";
+import { UsageReportService } from "../src/services/usage-report.service.ts";
 import { stubProvider } from "./support/stub-provider.ts";
 import { gnmSample } from "./support/sample-workbooks.ts";
 import { goodLevels } from "./support/test-data.ts";
@@ -24,7 +25,7 @@ function setup() {
   const reviews = new ReviewService(repos, runner, new ComputedOnlyReviewer(), () => loadReviewRules());
   const provider = stubProvider();
   const fracs = new FracService(repos, runner, reviews, () => "Method text", provider);
-  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, provider }), runner, repos };
+  return { app: createApp({ fracs, documents: new DocumentService(repos, fracs), reviews, jobs: repos.jobs, reports: new UsageReportService(repos), users: repos.users, provider }), runner, repos };
 }
 
 async function xlsx(sheets: SheetData[]): Promise<Buffer> {
