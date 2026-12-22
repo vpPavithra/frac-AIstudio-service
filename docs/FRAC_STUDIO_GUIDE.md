@@ -278,7 +278,7 @@ Calls retry up to 3 times on network and rate-limit errors, with a 10-minute tim
 
 ## Reports: who made what, and what it cost
 
-The Reports tab shows every user's FRACs and reviews with their AI use. It needs `frac_ai_admin`.
+The Reports tab shows every user's FRACs and reviews with their AI use. It needs `frac_ai_reports` as well as `frac_ai_admin`; users without it see only the other three tabs.
 
 - **Filters:** period, user, state and position. Mock runs are left out unless "Include sample (mock) runs" is ticked.
 - **Summary and charts:** total and average cost, calls, tokens, cost over time and cost by step.
@@ -298,6 +298,7 @@ The Reports tab shows every user's FRACs and reviews with their AI use. It needs
 | Role | Can |
 | --- | --- |
 | `frac_ai_admin` | Everything in FRAC Studio: create, run steps, edit, check, review, download |
+| `frac_ai_reports` | With `frac_ai_admin`: the Reports tab, with every user's FRACs and AI cost |
 
 FRAC Studio has its own role (16 Nov 2026), separate from the FRAC module's `frac_admin` / `frac_read`. The menu (`requiredRoles: ["frac_ai_admin"]`), the route guard and the uiproxy (`ROLE_CHECK: [FRAC_AI_ADMIN]`) all require it. `FRAC_AI_ADMIN` is in the portal's bootstrap role list, so a user holding only this role is not logged out; DevOps must add it to `window.env.portalRoles` and to the host-served `home.json`.
 

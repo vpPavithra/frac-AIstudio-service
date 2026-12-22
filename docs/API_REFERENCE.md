@@ -441,7 +441,7 @@ competencies by code (fields; `added` carries its ladder), and ladders by code. 
 ### 33–35. Reports: FRACs, AI use, cost and limits (Dec 2026)
 
 - **When:** the Reports tab. These are the only endpoints that answer with **every user's** data. The service does not
-  check roles; the uiproxy does (`/protected/v8/fracStudio/reports/*`, role `FRAC_AI_ADMIN`).
+  check roles; the uiproxy does (`/protected/v8/fracStudio/reports/*`, role `FRAC_AI_REPORTS`).
 - **`GET /v1/reports/usage`** query, all optional: `from`, `to` (`YYYY-MM-DD`, IST days, inclusive), `user`, `state`,
   `cadre`, `estimates=true` (count mock and free-tier runs, left out by default). Answer: `totals`, `limits`, `byDay`,
   `byStep`, `byUser`, `byModel`, `fracs`, `reviews` and the filter `options`. `limits` ignores the filters.
